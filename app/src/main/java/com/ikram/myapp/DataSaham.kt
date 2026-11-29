@@ -595,7 +595,7 @@ object DataSaham {
             // digedein supaya pra-pesan kerap MEMBLUDAK
             // melewati float — syarat lonjakan IPO.
             val anggaran = minOf(
-                (b.saldo * Random.nextDouble(0.02, 0.06)).toLong(),
+                (saldoBelanja(b) * Random.nextDouble(0.02, 0.06)).toLong(),
                 (kekayaanBot(b) * 0.10).toLong()
             )
             val lot =
@@ -775,7 +775,7 @@ object DataSaham {
         val batas = (kekayaanBot(b) * 0.10).toLong()
         if (nilaiPosisi >= batas) return
         val anggaran = minOf(
-            (b.saldo * Random.nextDouble(0.005, 0.02)).toLong(),
+            (saldoBelanja(b) * Random.nextDouble(0.005, 0.02)).toLong(),
             batas - nilaiPosisi
         )
         val lot = (anggaran / hargaLot).toInt()
@@ -1044,6 +1044,50 @@ object DataSaham {
 
     /** Total seluruh kerugian semua bot yang pernah gugur. */
     var totalRugiGugur: Long = 0L
+
+    /** Antrian bot gugur yang menunggu dihidupkan kembali
+     *  oleh StockNext, format "nama|gaya|modalAwal" per
+     *  entri dipisah ";", yang paling lama mati di depan
+     *  (FIFO). Slot kosong sendirian tidak cukup — botnya
+     *  harus tercatat di sini supaya identitasnya (nama,
+     *  gaya, modal awal) bisa dipulihkan persis. */
+    var antrianBangkit: String = ""
+
+    /** Jeda langkah sebelum kebangkitan berikutnya boleh
+     *  terjadi — kebangkitan TIDAK PERNAH serentak: satu
+     *  bot per jeda, dan kematian baru ikut menundanya
+     *  (masa berkabung pasar). */
+    var dinginBangkit: Int = 0
+
+    /** Total bot yang pernah dihidupkan kembali. */
+    var totalBangkit: Int = 0
+
+    /** Satu identitas bot gugur dalam antrian bangkit. */
+    data class CalonBangkit(
+        val nama: String, val gaya: Int, val modalAwal: Long
+    )
+
+    /** Daftar antrian bangkit, penunggu terlama di depan. */
+    fun daftarAntrianBangkit(): List<CalonBangkit> {
+        if (antrianBangkit.isEmpty()) return emptyList()
+        return antrianBangkit.split(";").mapNotNull { entri ->
+            val k = entri.split("|")
+            if (k.size < 3) null else CalonBangkit(
+                k[0], k[1].toIntOrNull() ?: 3,
+                k[2].toLongOrNull() ?: 0L
+            )
+        }
+    }
+
+    /** Memasukkan bot yang baru gugur ke antrian bangkit. */
+    private fun catatAntrianBangkit(b: BotState) {
+        val entri = "${b.nama}|${b.gaya}|${b.saldoAwal}"
+        val daftar = if (antrianBangkit.isEmpty()) mutableListOf()
+        else antrianBangkit.split(";").toMutableList()
+        daftar.add(entri)
+        while (daftar.size > 200) daftar.removeAt(0)
+        antrianBangkit = daftar.joinToString(";")
+    }
 
     /** Satu catatan bot gugur untuk ditampilkan. */
     data class CatatanGugur(
@@ -1675,6 +1719,23 @@ object DataSaham {
      *  diperbesar sebatas wajar. Urutan berpikir: manajemen
      *  risiko lebih dulu (niatRisiko), lalu mental mengejar
      *  kekayaan, lalu keputusan biasa menurut gayanya. */
+    /** Cadangan utang: bot yang sedang mencicil ke
+     *  StockNext menyisihkan DUA kali angsurannya sebagai
+     *  kas terkunci yang TIDAK boleh dibelanjakan — saat
+     *  tempo tiba uangnya memang ada, bukan sudah habis
+     *  dibelikan saham. Belanja berjalan dari sisanya;
+     *  inilah yang membuat gagal bayar langka: cicilan
+     *  disisihkan lebih dulu, spekulasi belakangan.
+     *  (Penjual paksa jualUntukCicilan tetap menjadi
+     *  jaring pengaman terakhir bila cadangan pun kurang.) */
+    private fun cadanganUtang(b: BotState): Long =
+        if (b.utang > 0L) b.angsuranBot * 2 else 0L
+
+    /** Tunai yang boleh dibelanjakan bot ini: saldonya
+     *  dikurangi cadangan utangnya. */
+    private fun saldoBelanja(b: BotState): Long =
+        maxOf(0L, b.saldo - cadanganUtang(b))
+
     private fun niatBot(
         b: BotState, idx: Int, s: SahamState, langkah: Int,
         kayaPemimpin: Long
@@ -1827,7 +1888,7 @@ object DataSaham {
         }
 
         if (skorBeli > 1.0 && skorBeli >= skorJual &&
-            b.saldo >= hargaLot && !dilarangBeli
+            saldoBelanja(b) >= hargaLot && !dilarangBeli
         ) {
             val bagian = when (b.gaya) {
                 GAYA_MOMENTUM -> 0.35
@@ -1835,11 +1896,11 @@ object DataSaham {
                 GAYA_KONSERVATIF -> 0.22
                 else -> 0.28
             }
-            var lotBeli = (b.saldo * bagian * faktorBerani / hargaLot).toInt()
+            var lotBeli = (saldoBelanja(b) * bagian * faktorBerani / hargaLot).toInt()
             if (langkah > 1) lotBeli *= minOf(langkah, 8)
             lotBeli = minOf(
                 lotBeli,
-                (b.saldo / (hargaLot * (1.0 + FEE_BOT))).toInt()
+                (saldoBelanja(b) / (hargaLot * (1.0 + FEE_BOT))).toInt()
             )
             if (lotBeli <= 0) return null
             return PesananBot(b, true, lotBeli)
@@ -2042,6 +2103,73 @@ object DataSaham {
      *  tampil di peringkat). Tidak ada promosi dan tidak
      *  ada pendatang pengganti lagi: StockNext sekarang
      *  bank peminjam, bukan pencetak bot. */
+    /** KEBANGKITAN BOT: StockNext menghidupkan kembali
+     *  SATU bot gugur sebagai peminjam baru — modalnya
+     *  adalah pinjaman dari kas StockNext sendiri, bukan
+     *  uang cetakan (arusnya perpindahan murni). Syaratnya
+     *  berlapis supaya pasar tidak dibanjiri pendatang
+     *  serentak:
+     *  - ada slot kosong dan antrian gugur tidak kosong,
+     *  - jeda sejak kebangkitan/kematian terakhir sudah
+     *    lewat — satu bot per jeda, tidak sekaligus,
+     *  - kas StockNext menanggung pokoknya TANPA terkuras:
+     *    pokok maksimal separuh kas saat ini dan minimal
+     *    Rp 5jt supaya kebangkitannya berarti.
+     *  Pinjaman kebangkitan bersyarat lunak: tenor sangat
+     *  panjang (64 / 120 angsuran) dan bunga hanya 1% per
+     *  angsuran, jadi bayaran per angsurannya murah — bot
+     *  yang bangkit dari nol diberi napas panjang,
+     *  sementara StockNext tetap untung dari bunganya.
+     *  Bot bangkitan tercatat sebagai peminjam biasa:
+     *  gagal bayar 2x tetap berujung likuidasi. */
+    private fun prosesBangkit(): Boolean {
+        if (dinginBangkit > 0) return false
+        val antrian = daftarAntrianBangkit()
+        if (antrian.isEmpty()) return false
+        val slot = bots.firstOrNull { !aktifBot(it) }
+            ?: return false
+        val calon = antrian.first()
+        val pokok = minOf(calon.modalAwal, saldoStockNext / 2)
+        if (pokok < 5_000_000L) return false
+        val tenor = if (pokok <= 50_000_000L) 64 else 120
+        val bunga = 0.01
+        val total = pokok + (pokok * bunga * tenor).toLong()
+        saldoStockNext -= pokok
+        slot.nama = calon.nama
+        slot.gaya = calon.gaya
+        slot.saldoAwal = pokok
+        slot.saldo = pokok
+        slot.lot.fill(0)
+        slot.hargaRata.fill(0.0)
+        slot.hargaPuncak.fill(0.0)
+        slot.dingin.fill(0)
+        slot.lotWaran = 0
+        slot.rataWaran = 0.0
+        slot.sejakBeli = 0
+        slot.dinginPinjam = 0
+        slot.gagalBot = 0
+        slot.tempoBot = 0
+        slot.utangPokok = pokok
+        slot.bungaBot = bunga
+        slot.sisaTenorBot = tenor
+        slot.utang = total
+        slot.angsuranBot = (total + tenor - 1) / tenor
+        antrianBangkit = antrian.drop(1).joinToString(";") {
+            "${it.nama}|${it.gaya}|${it.modalAwal}"
+        }
+        dinginBangkit = 1000
+        totalBangkit++
+        catatPinjaman(calon.nama, "BANGKIT", pokok)
+        tambahKabar(
+            "♻️ StockNext menghidupkan kembali ${calon.nama} " +
+                "dengan pinjaman kebangkitan ${rp(pokok)} — " +
+                "tenor $tenor angsuran, bunga 1% per angsuran. " +
+                "Ia masuk pasar lagi sebagai peminjam; kas " +
+                "StockNext sekarang ${rp(saldoStockNext)}."
+        )
+        return true
+    }
+
     private fun periksaBangkrut(): Boolean {
         var ada = false
         for (b in bots) {
@@ -2095,6 +2223,12 @@ object DataSaham {
             // Abadikan kegugurannya di riwayat SEBELUM slotnya
             // dikosongkan.
             catatGugur(b, kekayaanAkhir)
+            catatAntrianBangkit(b)
+            // Masa berkabung pasar: kebangkitan berikutnya
+            // ditunda dulu — bot yang baru saja gugur tidak
+            // hidup lagi di langkah yang sama, dan pasar
+            // yang sedang berduka tidak dibanjiri pendatang.
+            dinginBangkit = maxOf(dinginBangkit, 250)
             val namaLama = b.nama
             b.nama = ""
             b.saldo = 0L
@@ -2145,6 +2279,9 @@ object DataSaham {
                 b.dinginPinjam = maxOf(0, b.dinginPinjam - langkah)
             }
         }
+        if (dinginBangkit > 0) {
+            dinginBangkit = maxOf(0, dinginBangkit - langkah)
+        }
         val jumlahBot = bots.size
         val aktif = HashSet<Int>()
         for (i in 0 until minOf(AKTIF_PER_LANGKAH, jumlahBot)) {
@@ -2180,6 +2317,7 @@ object DataSaham {
         if (langkahWaran(langkah)) adaGerakan = true
         prosesCicilanBot(langkah)
         if (periksaBangkrut()) adaGerakan = true
+        if (prosesBangkit()) adaGerakan = true
         return adaGerakan
     }
 
@@ -2376,6 +2514,29 @@ object DataSaham {
                     p.getFloat("bot${i}_${s.kode}_puncak", 0f).toDouble()
             }
         }
+        antrianBangkit = p.getString("antrianBangkit", "") ?: ""
+        dinginBangkit = p.getInt("dinginBangkit", 0)
+        totalBangkit = p.getInt("totalBangkit", 0)
+        // Simpanan lama (lahir sebelum fitur bangkit):
+        // slot yang sudah kosong diisi antriannya dari
+        // riwayat gugur — penunggu terlama (yang paling
+        // dulu gugur) berdiri paling depan.
+        if (antrianBangkit.isEmpty() && totalBangkit == 0) {
+            val kosong = bots.count { !aktifBot(it) }
+            if (kosong > 0) {
+                val hidup = bots.filter { aktifBot(it) }
+                    .map { it.nama }.toSet()
+                val benih = daftarGugur()
+                    .filter { it.nama !in hidup }
+                    .take(kosong)
+                    .reversed()
+                if (benih.isNotEmpty()) {
+                    antrianBangkit = benih.joinToString(";") {
+                        "${it.nama}|${it.gaya}|${it.modalAwal}"
+                    }
+                }
+            }
+        }
         if (perluKejar) kejarWaktu(c)
     }
 
@@ -2401,6 +2562,9 @@ object DataSaham {
         e.putString("laporanPulang", laporanPulang)
         e.putString("aktivitas", aktivitasPasar)
         e.putString("gugur", riwayatGugur)
+        e.putString("antrianBangkit", antrianBangkit)
+        e.putInt("dinginBangkit", dinginBangkit)
+        e.putInt("totalBangkit", totalBangkit)
         e.putInt("totalGugur", totalGugur)
         e.putLong("totalRugiGugur", totalRugiGugur)
         e.putLong("saldoStockNext", saldoStockNext)
@@ -2711,6 +2875,9 @@ object DataSaham {
         riwayatGugur = ""
         totalGugur = 0
         totalRugiGugur = 0L
+        antrianBangkit = ""
+        dinginBangkit = 0
+        totalBangkit = 0
         saldoStockNext = 0L
         totalBungaStockNext = 0L
         catatanPinjaman = ""
