@@ -56,7 +56,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="Setiap bot yang bangkrut — kekayaannya jatuh di bawah batas hidupnya — dicatat di sini: modal awalnya, sisa kekayaan saat gugur, dan total kerugiannya. Slotnya kosong sampai StockNext mampu membayar pendatang baru dari kas adminnya — makin besar kasnya, makin besar modal pendatang yang bisa didatangkan."
+        android:text="Setiap bot yang bangkrut — kekayaannya jatuh di bawah batas hidupnya — dicatat di sini: modal awalnya, sisa kekayaan saat gugur, dan total kerugiannya. Slotnya kosong sampai StockNext menggelar promosi: seluruh kas adminnya dibelanjakan sekaligus, dan pendatang masuk dengan modal total 10x lipat kas itu, dipecah ke slot-slot yang kosong."
         android:textColor="#8A94A6"
         android:textSize="12sp" />
 

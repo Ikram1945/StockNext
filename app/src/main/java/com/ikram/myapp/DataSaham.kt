@@ -702,13 +702,6 @@ object DataSaham {
         "TraderFajar", "DewaBaru", "PemainBaru", "SiUnyu"
     )
 
-    /** Pilihan modal awal bot pengganti (pedagang baru yang
-     *  masuk pasar membawa uang segar). */
-    private val MODAL_PENGGANTI = listOf(
-        15_000_000L, 25_000_000L, 40_000_000L, 60_000_000L,
-        90_000_000L, 140_000_000L, 200_000_000L
-    )
-
     /** Pembukuan kepemilikan sesudah bot membeli `lot` lot:
      *  harga rata-rata tertimbang, lot, dan harga puncak. Uang
      *  diatur terpisah oleh mesin pencocokan. */
@@ -1129,11 +1122,6 @@ object DataSaham {
         return bergerak
     }
 
-    /** Bot yang kekayaannya habis (di bawah 5% modal awalnya
-     *  atau di bawah Rp 7,5 juta) dinyatakan BANGKRUT: sahamnya
-     *  disita kembali ke kolam publik, dan posisinya digantikan
-     *  pedagang baru bermodal segar. Pasar tidak pernah sepi —
-     *  yang tumbang digantikan pendatang baru. */
     /** Menambahkan satu baris kabar pasar (dialog di Aset). */
     private fun tambahKabar(baris: String) {
         kabarBot = if (kabarBot.isEmpty()) baris
@@ -1146,16 +1134,20 @@ object DataSaham {
      *     disita ke kolam, kegugurannya dicatat di riwayat,
      *     dan SLOTNYA DIKOSONGKAN (tidak lagi berdagang,
      *     tidak tampil di peringkat).
-     *  2) REKRUTMEN OLEH STOCKNEXT: slot kosong hanya diisi
-     *     bila kas akun StockNext (kumpulan biaya admin 3%)
-     *     mampu MEMBAYAR pendatang baru — dan yang didatangkan
-     *     adalah orang bermodal SEBESAR yang kasnya sanggup
-     *     bayar. Kas kurang dari harga termurah -> slot tetap
-     *     kosong dan pasar berjalan dengan peserta lebih
-     *     sedikit, sampai admin terkumpul lagi. Pengganti
-     *     TIDAK lagi gratis/otomatis seperti sistem lama:
-     *     uangnya berpindah dari kas StockNext, bukan muncul
-     *     dari ketiadaan. */
+     *  2) PROMOSI STOCKNEXT: bila ada slot kosong dan kas
+     *     StockNext (kumpulan biaya admin 3%) sudah mencapai
+     *     Rp 10 juta, SELURUH kas dibelanjakan SEKALIGUS untuk
+     *     promosi: pendatang masuk ke slot-slot kosong dengan
+     *     total modal SEPULUH KALI kas yang dibelanjakan (kas
+     *     Rp 100 juta mendatangkan total modal Rp 1 miliar),
+     *     dipecah berbobot acak ke semua slot kosong — satu
+     *     orang bila slotnya satu. Kas StockNext habis jadi
+     *     nol; sembilan per sepuluh modal pendatang adalah
+     *     uang luar yang ditarik promosi masuk ke pasar, jadi
+     *     inilah satu-satunya pintu uang baru sesudah sistem
+     *     lama (pengganti gratis) dimatikan. Di bawah Rp 10
+     *     juta kas dibiarkan menumpuk dulu: promosi receh hanya
+     *     mendatangkan pedagang lemah yang langsung gugur. */
     private fun periksaBangkrut(): Boolean {
         var ada = false
         for (b in bots) {
@@ -1191,31 +1183,48 @@ object DataSaham {
                 "💥 $namaLama bangkrut dan keluar dari pasar. " +
                     "Asetnya disita ke kolam publik; kegugurannya " +
                     "tercatat di Riwayat Bot Gugur. Slotnya kosong " +
-                    "sampai StockNext mampu membayar pengganti."
+                    "sampai StockNext menggelar promosi pengganti."
             )
             ada = true
         }
-        for (b in bots) {
-            if (aktifBot(b)) continue
-            val modal = MODAL_PENGGANTI
-                .filter { it <= saldoStockNext }.maxOrNull() ?: break
-            val terpakai = bots.map { it.nama }.toSet()
-            var namaBaru = NAMA_CADANGAN.firstOrNull { it !in terpakai }
-            if (namaBaru == null) {
-                do {
-                    namaBaru = "Pendatang" + Random.nextInt(100, 1000)
-                } while (namaBaru in terpakai)
+        val kosong = bots.filter { !aktifBot(it) }
+        if (kosong.isNotEmpty() && saldoStockNext >= 10_000_000L) {
+            val kas = saldoStockNext
+            saldoStockNext = 0L
+            val totalDatang = kas * 10
+            // Pecah total modal pendatang ke semua slot kosong
+            // berbobot acak; orang terakhir menerima sisa
+            // pembagiannya agar jumlahnya pas sepuluh kali kas.
+            val bobot = kosong.map { Random.nextLong(1, 101) }
+            val totalBobot = bobot.sum()
+            var tersalurkan = 0L
+            val pendatang = mutableListOf<String>()
+            kosong.forEachIndexed { i, b ->
+                val modal = if (i == kosong.lastIndex) {
+                    totalDatang - tersalurkan
+                } else {
+                    totalDatang * bobot[i] / totalBobot
+                }
+                tersalurkan += modal
+                val terpakai = bots.map { it.nama }.toSet()
+                var namaBaru = NAMA_CADANGAN.firstOrNull { it !in terpakai }
+                if (namaBaru == null) {
+                    do {
+                        namaBaru = "Pendatang" + Random.nextInt(100, 1000)
+                    } while (namaBaru in terpakai)
+                }
+                b.nama = namaBaru
+                b.gaya = Random.nextInt(4)
+                b.saldoAwal = modal
+                b.saldo = modal
+                pendatang.add("$namaBaru (${rp(modal)})")
             }
-            saldoStockNext -= modal
-            b.nama = namaBaru
-            b.gaya = Random.nextInt(4)
-            b.saldoAwal = modal
-            b.saldo = modal
             tambahKabar(
-                "📣 StockNext membelanjakan ${rp(modal)} dari kas " +
-                    "adminnya untuk promosi: $namaBaru " +
-                    "(${labelGaya(b.gaya)}) masuk pasar mengisi " +
-                    "slot yang kosong."
+                "📣 PROMOSI BESAR StockNext: seluruh kas admin " +
+                    "${rp(kas)} dibelanjakan sekaligus — " +
+                    "${kosong.size} pendatang masuk dengan total " +
+                    "modal ${rp(totalDatang)} (10x kas): " +
+                    pendatang.joinToString(", ") + "."
             )
             ada = true
         }

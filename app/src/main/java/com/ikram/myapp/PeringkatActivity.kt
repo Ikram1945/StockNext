@@ -115,8 +115,9 @@ class PeringkatActivity : AppCompatActivity() {
             "(bukan peserta, tidak berdagang)\n" +
             "Saldo ${teksRp(DataSaham.saldoStockNext)} • " +
             "terkumpul dari biaya admin 3% setiap penjualan; " +
-            "dipakai membayar pendatang bermodal besar untuk " +
-            "mengisi slot bot yang gugur"
+            "dibelanjakan sekaligus untuk promosi — pendatang " +
+            "masuk bermodal total 10x kas, mengisi slot bot " +
+            "yang gugur"
         tvPapan.text = susunPapan(daftar)
     }
 
