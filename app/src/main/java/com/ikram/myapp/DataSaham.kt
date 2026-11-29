@@ -1392,12 +1392,18 @@ object DataSaham {
      *  diambil dari kas kolam (lihat reset & migrasi
      *  di muat) dan keuntungan tunainya disapu kembali
      *  ke kas kolam — mereka tidak boleh jadi kaya. */
-    private fun rosterMaker(): List<Triple<String, Int, Long>> =
-        (1..10).map {
-            Triple(
-                "Maker-%02d".format(it), GAYA_MAKER, 200_000_000L
-            )
-        }
+    private fun rosterMaker(): List<Triple<String, Int, Long>> {
+        // Nama manusiawi atas permintaan pengguna — pola
+        // "Maker-01" dst terlalu templat; di umpan mereka
+        // harus tampak seperti pedagang biasa. Identitas
+        // Maker dikenali dari GAYA, bukan dari nama.
+        val nama = listOf(
+            "Bang Japar", "Mbak Rini", "Om Dedi", "Tante Maya",
+            "Kang Asep", "Mas Bimo", "Neng Salsa", "Bu Guru",
+            "Bang Ucok", "Pak RT"
+        )
+        return nama.map { Triple(it, GAYA_MAKER, 200_000_000L) }
+    }
 
     /** Susunan awal 110 bot: 20 inti + 80 tambahan + 10 Maker. */
     private val ROSTER_AWAL: List<Triple<String, Int, Long>> =
@@ -1662,7 +1668,7 @@ object DataSaham {
     /** Bot yang mengambil keputusan penuh per langkah
      *  (bergiliran) — lihat langkahBot. */
     private const val AKTIF_PER_LANGKAH = 60
-    private const val ISTIRAHAT_JUAL = 30
+    private const val ISTIRAHAT_JUAL = 15
 
     /** Biaya transaksi bot (broker + pajak): 0,25% per sisi,
      *  seperti pedagang sungguhan. */
@@ -1900,7 +1906,12 @@ object DataSaham {
      *  (Penjual paksa jualUntukCicilan tetap menjadi
      *  jaring pengaman terakhir bila cadangan pun kurang.) */
     private fun cadanganUtang(b: BotState): Long =
-        if (b.utang > 0L) b.angsuranBot * 2 else 0L
+        // Cadangan 1x angsuran (dulu 2x): cadangan ganda
+        // mencekik kas belanja hampir semua bot peminjam
+        // dan membuat mereka enggan membeli; satu angsuran
+        // tetap terdanai di muka, sisanya ditopang jual
+        // paksa penutup cicilan (jualUntukCicilan).
+        if (b.utang > 0L) b.angsuranBot else 0L
 
     /** Tunai yang boleh dibelanjakan bot ini: saldonya
      *  dikurangi cadangan utangnya. */
@@ -2023,12 +2034,12 @@ object DataSaham {
         }
 
         // GELISAH: tekanan yang tumbuh menurut WAKTU, bukan
-        // hanya porsi tunai. Tiap ±90 langkah tanpa membeli
-        // apa pun menambah +1,0 skor beli (tutup +3,0) —
+        // hanya porsi tunai. Tiap ±60 langkah tanpa membeli
+        // apa pun menambah +1,0 skor beli (tutup +4,0) —
         // bot yang lama menganggur akhirnya gelisah dan
         // memaksa masuk, sekaya apa pun dia.
         if (b.sejakBeli > 0) {
-            skorBeli += minOf(b.sejakBeli / 90.0, 3.0)
+            skorBeli += minOf(b.sejakBeli / 60.0, 4.0)
         }
 
         // Minat spontan: sedikit keberuntungan acak pada
@@ -2073,14 +2084,14 @@ object DataSaham {
             pinjamKeStockNext(b, hargaLot)
         }
 
-        if (skorBeli > 0.6 && skorBeli >= skorJual &&
+        if (skorBeli > 0.45 && skorBeli >= skorJual &&
             saldoBelanja(b) >= hargaLot && !dilarangBeli
         ) {
             val bagian = when (b.gaya) {
-                GAYA_MOMENTUM -> 0.35
-                GAYA_VALUE -> 0.32
-                GAYA_KONSERVATIF -> 0.22
-                else -> 0.28
+                GAYA_MOMENTUM -> 0.45
+                GAYA_VALUE -> 0.40
+                GAYA_KONSERVATIF -> 0.30
+                else -> 0.38
             }
             var lotBeli = (saldoBelanja(b) * bagian * faktorBerani / hargaLot).toInt()
             if (langkah > 1) lotBeli *= minOf(langkah, 8)
@@ -2812,6 +2823,13 @@ object DataSaham {
                     }
                 }
             }
+        }
+        // Nama Maker selalu mengikuti daftar terbaru:
+        // mereka petugas, bukan tokoh — penggantian nama
+        // di daftar langsung berlaku di save lama tanpa
+        // reset (nama tersimpan mereka ditimpa).
+        for ((i, b) in bots.withIndex()) {
+            if (b.gaya == GAYA_MAKER) b.nama = ROSTER_AWAL[i].first
         }
         // Migrasi save lama (sebelum ada Maker): kunci
         // bot100_* belum ada, jadi saldo Maker terisi
