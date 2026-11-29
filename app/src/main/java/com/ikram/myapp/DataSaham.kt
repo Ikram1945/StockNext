@@ -1069,6 +1069,16 @@ object DataSaham {
                 b.hargaPuncak[idx] = 0.0
                 b.dingin[idx] = 0
             }
+            // Sisa uang tunai bot yang bangkrut DISITA ke kolam
+            // publik (dibagi rata ke kedua saham) — tidak ada
+            // rupiah yang lenyap dari sistem. Satu-satunya uang
+            // yang masuk dari luar hanyalah modal pendatang
+            // pengganti di bawah ini, dan itu diumumkan.
+            val sisa = b.saldo
+            if (sisa > 0) {
+                semua[0].poolUang += sisa - sisa / 2
+                semua[1].poolUang += sisa / 2
+            }
             val namaLama = b.nama
             val terpakai = bots.map { it.nama }.toSet()
             var namaBaru = NAMA_CADANGAN.firstOrNull { it !in terpakai }
