@@ -373,10 +373,10 @@ class WaranActivity : AppCompatActivity() {
 
         // Umpan aktivitas khusus waran ini, format sama
         // seperti umpan di halaman saham.
-        val barisFeed = if (d.aktivitasPasar.isEmpty()) {
+        val barisFeed = if (d.aktivitasWaran.isEmpty()) {
             emptyList()
         } else {
-            d.aktivitasPasar.split(";").mapNotNull { entri ->
+            d.aktivitasWaran.split(";").mapNotNull { entri ->
                 val b = entri.split("|")
                 if (b.size == 6 && b[2] == d.waranKode) {
                     val ikon = if (b[1] == "BELI") "🟢" else "🔴"

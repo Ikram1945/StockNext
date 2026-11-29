@@ -216,6 +216,7 @@ object DataSaham {
      *  NAMA|JENIS|KODE|LOT|HARGA|JAM, terbaru di depan, maks 60.
      *  Ditampilkan sebagai pita aktivitas di halaman saham. */
     var aktivitasPasar: String = ""
+    var aktivitasWaran: String = ""
 
     /** Saldo akun resmi aplikasi: "StockNext". BUKAN peserta
      *  pasar — tidak berdagang, tidak masuk peringkat, tidak
@@ -301,6 +302,17 @@ object DataSaham {
      *  yang sama dengan kekayaan pemain di papan
      *  peringkat. Dipakai tarif admin jual berjenjang. */
     fun asetPemain(): Long = saldo + totalNilaiSaham() - sisaUtang
+
+    /** Fee transaksi satu bot atas nilai tertentu: Maker
+     *  bebas fee — mereka tumbal pasar, bukan pencari
+     *  untung; fee hanya menggerus modal kutipannya. */
+    private fun feeUntuk(b: BotState, nilai: Long): Long =
+        if (b.gaya == GAYA_MAKER) 0L else (nilai * FEE_BOT).toLong()
+
+    /** Admin jual satu bot: Maker bebas admin juga. */
+    private fun adminUntuk(b: BotState, nilai: Long): Long =
+        if (b.gaya == GAYA_MAKER) 0L
+        else potongAdminJual(nilai, kekayaanBot(b))
 
     // ===== StockNext sebagai bank para bot =====
 
@@ -659,6 +671,7 @@ object DataSaham {
         waranKejar.clear()
         for ((i, b) in bots.withIndex()) {
             if (!aktifBot(b)) continue
+            if (b.gaya == GAYA_MAKER) continue
             if (Random.nextFloat() >= 0.75f) continue
             // Waran itu lauk spekulasi, bukan makanan pokok:
             // pesanan dibatasi maksimal 10% kekayaan bot.
@@ -803,7 +816,9 @@ object DataSaham {
         while (waranHistori.size > 240) waranHistori.removeAt(0)
         if (langkah > 1) return waranHarga != hargaSebelum
         val calon = bots.indices
-            .filter { aktifBot(bots[it]) }
+            .filter {
+                aktifBot(bots[it]) && bots[it].gaya != GAYA_MAKER
+            }
             .shuffled().take(8)
         for (i in calon) aksiWaranBot(i, bots[i])
         return waranHarga != hargaSebelum
@@ -1234,14 +1249,25 @@ object DataSaham {
     fun catatAktivitas(nama: String, jenis: String, kode: String, lot: Int, harga: Int) {
         val jam = SimpleDateFormat("HH:mm:ss", Locale("in", "ID")).format(Date())
         val entri = "$nama|$jenis|$kode|$lot|$harga|$jam"
+        if (kode == waranKode && waranKode.isNotEmpty()) {
+            // Umpan waran DIPISAH (kapasitas 120): sejak ada
+            // bot Maker, umpan bersama berputar sangat cepat
+            // oleh arus saham biasa dan catatan waran
+            // tenggelam dalam hitungan detik — halaman
+            // waran tampak kosong padahal babaknya berjalan.
+            val daftarW = if (aktivitasWaran.isEmpty()) mutableListOf()
+            else aktivitasWaran.split(";").toMutableList()
+            daftarW.add(0, entri)
+            while (daftarW.size > 120) daftarW.removeAt(daftarW.lastIndex)
+            aktivitasWaran = daftarW.joinToString(";")
+            return
+        }
         val daftar = if (aktivitasPasar.isEmpty()) mutableListOf()
         else aktivitasPasar.split(";").toMutableList()
         daftar.add(0, entri)
-        // Kapasitas 240 (dulu 60): umpan ini dipakai BERSAMA
-        // oleh 3 saham + waran, dan waran yang hiperaktif
-        // menenggelamkan catatan saham biasa dalam hitungan
-        // detik — halaman saham lalu tampak "belum ada
-        // transaksi" padahal pasarnya berjalan.
+        // Kapasitas 240 (dulu 60, saat umpan masih dipakai
+        // bersama waran): halaman saham tidak lagi tampak
+        // "belum ada transaksi" padahal pasarnya berjalan.
         while (daftar.size > 240) daftar.removeAt(daftar.lastIndex)
         aktivitasPasar = daftar.joinToString(";")
     }
@@ -1284,11 +1310,13 @@ object DataSaham {
     const val GAYA_MOMENTUM = 1
     const val GAYA_VALUE = 2
     const val GAYA_KONSERVATIF = 3
+    const val GAYA_MAKER = 4
 
     fun labelGaya(gaya: Int): String = when (gaya) {
         GAYA_MOMENTUM -> "Pemburu momentum"
         GAYA_VALUE -> "Pemburu murah (value)"
         GAYA_KONSERVATIF -> "Konservatif"
+        GAYA_MAKER -> "Market maker (penjaga likuiditas)"
         else -> "Acak / ikut perasaan"
     }
 
@@ -1354,9 +1382,26 @@ object DataSaham {
         return hasil
     }
 
-    /** Susunan awal 100 bot: 20 inti + 80 tambahan. */
+    /** 10 bot Maker (indeks 100-109): penjaga likuiditas,
+     *  "tumbal pasar" atas perintah pengguna. Mereka
+     *  berdagang refleks dua arah supaya saham biasa
+     *  selalu punya lawan dan riwayat tidak pernah
+     *  kosong. Bukan peserta pasar sungguhan: di luar
+     *  peringkat, bebas fee & admin, tidak meminjam,
+     *  tidak bangkrut, tidak ikut waran. Modalnya
+     *  diambil dari kas kolam (lihat reset & migrasi
+     *  di muat) dan keuntungan tunainya disapu kembali
+     *  ke kas kolam — mereka tidak boleh jadi kaya. */
+    private fun rosterMaker(): List<Triple<String, Int, Long>> =
+        (1..10).map {
+            Triple(
+                "Maker-%02d".format(it), GAYA_MAKER, 200_000_000L
+            )
+        }
+
+    /** Susunan awal 110 bot: 20 inti + 80 tambahan + 10 Maker. */
     private val ROSTER_AWAL: List<Triple<String, Int, Long>> =
-        ROSTER_INTI + rosterTambahan()
+        ROSTER_INTI + rosterTambahan() + rosterMaker()
 
     val bots: List<BotState> = ROSTER_AWAL.map {
         BotState(it.first, it.second, it.third, it.third)
@@ -1785,6 +1830,45 @@ object DataSaham {
      *  jam istirahatnya tetap berjalan dan manajemen
      *  risikonya tetap diperiksa — hanya keputusan dagang
      *  biasanya yang menunggu giliran. */
+    /** Satu niat bot Maker pada satu saham: refleks dua
+     *  arah penjaga likuiditas, tanpa skor dan tanpa
+     *  istirahat. Beli selama nilai persediaan di bawah
+     *  separuh batas, undi di tengah, jual paksa di
+     *  batas. Ukuran order dibatasi nilai (modal/12)
+     *  dan total persediaan per saham dibatasi 60%
+     *  modal — ia tidak boleh menumpuk posisi atau
+     *  menggerakkan harga sendirian. */
+    private fun niatMaker(
+        b: BotState, idx: Int, s: SahamState
+    ): PesananBot? {
+        val hargaLot = s.harga.toLong() * 100L
+        if (hargaLot <= 0) return null
+        val nilaiPunya = b.lot[idx] * hargaLot
+        val batasNilai = b.saldoAwal * 3 / 5
+        val beli = when {
+            b.lot[idx] <= 0 -> true
+            nilaiPunya >= batasNilai -> false
+            nilaiPunya < batasNilai / 2 -> true
+            else -> Random.nextBoolean()
+        }
+        val lotOrder = maxOf(
+            1, ((b.saldoAwal / 12) / hargaLot).toInt()
+        )
+        if (beli) {
+            val ruang = ((batasNilai - nilaiPunya) / hargaLot).toInt()
+            // Kemampuan tunai WAJIB ikut membatasi: pencocokan
+            // antar peserta tidak memeriksa saldo, jadi order
+            // yang lebih besar dari kas akan menggeret saldo
+            // ke negatif saat terisi penuh.
+            val mampu = (b.saldo / hargaLot).toInt()
+            val lot = minOf(lotOrder, ruang, mampu)
+            if (lot <= 0) return null
+            return PesananBot(b, true, lot)
+        }
+        if (b.lot[idx] <= 0) return null
+        return PesananBot(b, false, minOf(lotOrder, b.lot[idx]))
+    }
+
     private fun niatDarurat(
         b: BotState, idx: Int, s: SahamState, langkah: Int,
         kayaPemimpin: Long
@@ -2092,10 +2176,10 @@ object DataSaham {
                 continue
             }
             val nilai = hargaLot * pindah
-            val feeB = (nilai * FEE_BOT).toLong()
-            val feeJ = (nilai * FEE_BOT).toLong()
+            val feeB = feeUntuk(ordB.bot, nilai)
+            val feeJ = feeUntuk(ordJ.bot, nilai)
             ordB.bot.saldo -= nilai + feeB
-            val adminJ = potongAdminJual(nilai, kekayaanBot(ordJ.bot))
+            val adminJ = adminUntuk(ordJ.bot, nilai)
             ordJ.bot.saldo += nilai - feeJ - adminJ
             s.poolUang += feeB + feeJ
             catatBeliBot(ordB.bot, idx, s, pindah)
@@ -2116,11 +2200,13 @@ object DataSaham {
             while (ord.sisa > 0 && s.poolLot > 0) {
                 val hargaKini = s.harga.toLong() * 100L
                 val mampu = (ord.bot.saldo /
-                    (hargaKini * (1.0 + FEE_BOT))).toInt()
+                    (hargaKini * (1.0 +
+                        if (ord.bot.gaya == GAYA_MAKER) 0.0
+                        else FEE_BOT))).toInt()
                 val isi = minOf(ord.sisa, s.poolLot, 100, mampu)
                 if (isi <= 0) break
                 val nilai = hargaKini * isi
-                val fee = (nilai * FEE_BOT).toLong()
+                val fee = feeUntuk(ord.bot, nilai)
                 ord.bot.saldo -= nilai + fee
                 s.poolUang += nilai + fee
                 s.poolLot -= isi
@@ -2142,8 +2228,8 @@ object DataSaham {
                 val isi = minOf(ord.sisa, mampu, 100)
                 if (isi <= 0) break
                 val nilai = hargaKini * isi
-                val fee = (nilai * FEE_BOT).toLong()
-                val admin = potongAdminJual(nilai, kekayaanBot(ord.bot))
+                val fee = feeUntuk(ord.bot, nilai)
+                val admin = adminUntuk(ord.bot, nilai)
                 ord.bot.saldo += nilai - fee - admin
                 s.poolUang -= nilai - fee
                 s.poolLot += isi
@@ -2290,6 +2376,10 @@ object DataSaham {
         var ada = false
         for (b in bots) {
             if (!aktifBot(b)) continue
+            // Maker di luar aturan bangkrut: tumbal pasar
+            // yang modalnya dirawat dari kas kolam, bukan
+            // peserta yang bisa gugur.
+            if (b.gaya == GAYA_MAKER) continue
             // Bot yang sedang meminjam TIDAK digugur oleh
             // aturan umum ini selama pinjamannya berjalan:
             // nasibnya diatur aturan pinjamannya sendiri
@@ -2422,8 +2512,33 @@ object DataSaham {
         // patokan mental para bot untuk mengejar atau mengamankan.
         var kayaPemimpin = saldo + totalNilaiSaham() - sisaUtang
         for (b in bots) {
+            if (b.gaya == GAYA_MAKER) continue
             val k = kekayaanBot(b)
             if (k > kayaPemimpin) kayaPemimpin = k
+        }
+        // Perawatan Maker: keuntungan tunai di atas modal
+        // DISAPU ke kas kolam (mereka tidak boleh kaya);
+        // modal yang terkuras ditambal dari kas kolam
+        // seperlunya agar kutipan dua arah tidak berhenti.
+        // Semuanya perpindahan — total uang tidak berubah.
+        for (b in bots) {
+            if (b.gaya != GAYA_MAKER) continue
+            if (b.saldo > b.saldoAwal) {
+                kasKolam += b.saldo - b.saldoAwal
+                b.saldo = b.saldoAwal
+            }
+            val nilaiSaham = semua.indices.sumOf {
+                b.lot[it] * 100L * semua[it].harga
+            }
+            if (b.saldo + nilaiSaham < b.saldoAwal / 4 &&
+                kasKolam > 0
+            ) {
+                val tambal = minOf(b.saldoAwal / 2 - b.saldo, kasKolam)
+                if (tambal > 0) {
+                    b.saldo += tambal
+                    kasKolam -= tambal
+                }
+            }
         }
         for (b in bots) if (aktifBot(b)) {
             b.sejakBeli += langkah
@@ -2450,7 +2565,9 @@ object DataSaham {
             }
             val pesanan = mutableListOf<PesananBot>()
             for (bi in bots.indices.shuffled()) {
-                val niat = if (bi in aktif) {
+                val niat = if (bots[bi].gaya == GAYA_MAKER) {
+                    niatMaker(bots[bi], idx, s)
+                } else if (bi in aktif) {
                     niatBot(bots[bi], idx, s, langkah, kayaPemimpin)
                 } else {
                     niatDarurat(bots[bi], idx, s, langkah, kayaPemimpin)
@@ -2516,6 +2633,9 @@ object DataSaham {
         )
         for (b in bots) {
             if (!aktifBot(b)) continue
+            // Maker tidak masuk papan peringkat (perintah
+            // pengguna): mereka petugas pasar, bukan peserta.
+            if (b.gaya == GAYA_MAKER) continue
             var nilai = 0L
             var pl = 0L
             for ((idx, s) in semua.withIndex()) {
@@ -2553,6 +2673,7 @@ object DataSaham {
         terakhirAktif = p.getLong("terakhirAktif", 0L)
         laporanPulang = p.getString("laporanPulang", "") ?: ""
         aktivitasPasar = p.getString("aktivitas", "") ?: ""
+        aktivitasWaran = p.getString("aktivitasWaran", "") ?: ""
         kabarBot = p.getString("kabarBot", "") ?: ""
         riwayatGugur = p.getString("gugur", "") ?: ""
         totalGugur = p.getInt("totalGugur", 0)
@@ -2692,6 +2813,19 @@ object DataSaham {
                 }
             }
         }
+        // Migrasi save lama (sebelum ada Maker): kunci
+        // bot100_* belum ada, jadi saldo Maker terisi
+        // dari bawaan sebesar modalnya. Ambil modal itu
+        // dari kas kolam — transfer, bukan uang baru —
+        // persis seperti pendanaan di reset().
+        if (!p.contains("bot100_saldo")) {
+            for (b in bots) {
+                if (b.gaya != GAYA_MAKER) continue
+                val ambil = minOf(b.saldoAwal, kasKolam)
+                b.saldo = ambil
+                kasKolam -= ambil
+            }
+        }
         if (perluKejar) kejarWaktu(c)
     }
 
@@ -2716,6 +2850,7 @@ object DataSaham {
         e.putLong("terakhirAktif", terakhirAktif)
         e.putString("laporanPulang", laporanPulang)
         e.putString("aktivitas", aktivitasPasar)
+        e.putString("aktivitasWaran", aktivitasWaran)
         e.putString("gugur", riwayatGugur)
         e.putString("antrianBangkit", antrianBangkit)
         e.putInt("dinginBangkit", dinginBangkit)
@@ -3027,8 +3162,15 @@ object DataSaham {
             b.lotWaran = 0
             b.rataWaran = 0.0
         }
+        // Modal Maker diambil dari kas kolam (transfer —
+        // total uang sistem tidak berubah; tanpa ini
+        // modal mereka adalah uang gaib).
+        for (b in bots) {
+            if (b.gaya == GAYA_MAKER) kasKolam -= b.saldoAwal
+        }
         laporanPulang = ""
         aktivitasPasar = ""
+        aktivitasWaran = ""
         kabarBot = ""
         riwayatGugur = ""
         totalGugur = 0
