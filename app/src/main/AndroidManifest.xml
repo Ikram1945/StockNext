@@ -31,6 +31,10 @@
     <activity
     android:name=".GugurActivity"
     android:exported="false" />
+
+    <activity
+    android:name=".StockNextActivity"
+    android:exported="false" />
     
 
     

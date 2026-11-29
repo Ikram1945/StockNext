@@ -556,5 +556,15 @@
             android:textColor="#EA3943"
             app:strokeColor="#EA3943" />
 
+        <!-- Bank StockNext: kas + daftar peminjam -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnStockNext"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#E8C33D"
+            android:text="🏦 StockNext — Kas &amp; Peminjam"
+            android:textColor="#2A2000" />
+
     </LinearLayout>
 </ScrollView>

@@ -100,7 +100,24 @@ class BotState(
      *  tidak boleh langsung membeli/menjual saham yang sama lagi.
      *  Tanpa ini, bot value memanen ayunan harga ARA<->ARB secara
      *  mekanis dan kekayaannya meledak tidak masuk akal. */
-    val dingin: IntArray = IntArray(3)
+    val dingin: IntArray = IntArray(3),
+    // ===== Pinjaman dari StockNext (bank para bot) =====
+    /** Sisa utang TOTAL ke StockNext (pokok + bunga flat
+     *  yang sudah dibebankan di muka, seperti pinjaman
+     *  pemain). Nol = tidak punya pinjaman berjalan. */
+    var utang: Long = 0L,
+    /** Sisa POKOK pinjaman (bagian pokok dari [utang]). */
+    var utangPokok: Long = 0L,
+    /** Besar angsuran per periode cicilan. */
+    var angsuranBot: Long = 0L,
+    /** Sisa kali angsuran. */
+    var sisaTenorBot: Int = 0,
+    /** Langkah tersisa menuju angsuran berikutnya. */
+    var tempoBot: Int = 0,
+    /** Gagal bayar berturut-turut; 2x = likuidasi paksa. */
+    var gagalBot: Int = 0,
+    /** Bunga flat per angsuran pinjaman berjalan ini. */
+    var bungaBot: Double = 0.0
 )
 
 object DataSaham {
@@ -186,9 +203,63 @@ object DataSaham {
 
     /** Saldo akun resmi aplikasi: "StockNext". BUKAN peserta
      *  pasar — tidak berdagang, tidak masuk peringkat, tidak
-     *  punya saham. Isinya hanya bertambah dari biaya admin
-     *  penjualan dan hanya dipajang (di halaman Peringkat). */
+     *  punya saham. Sumber kasnya biaya admin penjualan 3%.
+     *  Perannya sekarang BANK PARA BOT: kas ini DIPINJAMKAN
+     *  berbunga ke bot yang yakin membeli tapi tunainya
+     *  kurang (sistem promosi pendatang bermodal 10x kas
+     *  SUDAH DIHAPUS — StockNext tidak lagi menghidupkan
+     *  bot; slot bot yang gugur kosong seterusnya). Pokok
+     *  dan bunga angsuran mengalir kembali ke kas ini.
+     *  Semua perpindahan kas, tidak ada uang ciptaan.
+     *  Rinciannya dipajang di halaman StockNext sendiri. */
     var saldoStockNext: Long = 0L
+
+    /** Total bunga pinjaman bot yang sudah diterima
+     *  StockNext sepanjang masa (pendapatan banknya). */
+    var totalBungaStockNext: Long = 0L
+
+    /** Catatan pinjaman bot: entri dipisah ";", kolom
+     *  dipisah "|": NAMA|JENIS|JUMLAH|JAM. JENIS = PINJAM /
+     *  LUNAS / GAGAL / LIKUIDASI. Terbaru di depan, maks 40.
+     *  Dipajang di halaman StockNext. */
+    var catatanPinjaman: String = ""
+
+    private fun catatPinjaman(nama: String, jenis: String, jumlah: Long) {
+        val jam = SimpleDateFormat(
+            "HH:mm:ss", Locale("in", "ID")
+        ).format(Date())
+        val entri = "$nama|$jenis|$jumlah|$jam"
+        catatanPinjaman = if (catatanPinjaman.isEmpty()) entri
+        else "$entri;$catatanPinjaman"
+        val bagian = catatanPinjaman.split(";")
+        if (bagian.size > 40) {
+            catatanPinjaman = bagian.take(40).joinToString(";")
+        }
+    }
+
+    /** Satu baris catatan pinjaman untuk halaman StockNext. */
+    data class BarisPinjaman(
+        val nama: String, val jenis: String,
+        val jumlah: Long, val jam: String
+    )
+
+    fun daftarCatatanPinjaman(): List<BarisPinjaman> {
+        if (catatanPinjaman.isEmpty()) return emptyList()
+        return catatanPinjaman.split(";").mapNotNull { e ->
+            val k = e.split("|")
+            if (k.size < 4) null
+            else BarisPinjaman(k[0], k[1], k[2].toLongOrNull() ?: 0L, k[3])
+        }
+    }
+
+    /** Total piutang StockNext yang sedang beredar. */
+    fun totalPiutang(): Long =
+        bots.filter { it.utang > 0 }.sumOf { it.utang }
+
+    /** Bot yang sedang meminjam, utang terbesar di depan. */
+    fun daftarPeminjam(): List<BotState> =
+        bots.filter { aktifBot(it) && it.utang > 0 }
+            .sortedByDescending { it.utang }
 
     /** Biaya admin penjualan: 3% dari nilai kotor penjualan,
      *  dipotong dari hasil penjual dan masuk ke akun resmi
@@ -202,6 +273,154 @@ object DataSaham {
         val admin = nilaiKotor * 3 / 100
         saldoStockNext += admin
         return admin
+    }
+
+    // ===== StockNext sebagai bank para bot =====
+
+    /** Langkah antar angsuran pinjaman bot. */
+    private const val TEMPO_CICILAN_BOT = 40
+
+    /** Limit pinjaman bot menurut modal awalnya — meniru
+     *  jenjang limit pinjaman pemain. */
+    private fun limitKreditBot(b: BotState): Long = when {
+        b.saldoAwal >= 400_000_000L -> 200_000_000L
+        b.saldoAwal >= 200_000_000L -> 100_000_000L
+        b.saldoAwal >= 100_000_000L -> 50_000_000L
+        b.saldoAwal >= 50_000_000L -> 25_000_000L
+        else -> 10_000_000L
+    }
+
+    /** Bunga flat per angsuran menurut modal awal bot —
+     *  bot besar lebih dipercaya, bunganya lebih murah,
+     *  meniru jenjang bunga pinjaman pemain. */
+    private fun bungaKreditBot(b: BotState): Double = when {
+        b.saldoAwal >= 400_000_000L -> 0.02
+        b.saldoAwal >= 200_000_000L -> 0.03
+        b.saldoAwal >= 100_000_000L -> 0.04
+        b.saldoAwal >= 50_000_000L -> 0.05
+        else -> 0.06
+    }
+
+    /** Mencairkan pinjaman dari kas StockNext ke bot yang
+     *  hendak membeli tapi tunainya kurang. Utang dicatat
+     *  TOTAL di muka (pokok + bunga flat 6 angsuran) persis
+     *  seperti pinjaman pemain. Kas StockNext berkurang
+     *  sebesar pokok yang cair — perpindahan murni. */
+    private fun pinjamKeStockNext(b: BotState, hargaLot: Long) {
+        val limit = limitKreditBot(b)
+        if (limit <= 0L || saldoStockNext <= 0L) return
+        // Target: cukup untuk ±30 lot saham ini atau
+        // sepertiga modal awalnya, yang lebih besar.
+        val target = minOf(
+            limit, maxOf(hargaLot * 30, b.saldoAwal / 3)
+        )
+        val cair = minOf(target, saldoStockNext)
+        if (cair < hargaLot * 5) return // terlalu kecil
+        val bunga = bungaKreditBot(b)
+        saldoStockNext -= cair
+        b.saldo += cair
+        val total = (cair * (1.0 + bunga * 6)).toLong()
+        b.utang = total
+        b.utangPokok = cair
+        b.angsuranBot = (total + 5) / 6
+        b.sisaTenorBot = 6
+        b.tempoBot = TEMPO_CICILAN_BOT
+        b.gagalBot = 0
+        b.bungaBot = bunga
+        catatPinjaman(b.nama, "PINJAM", cair)
+        if (cair >= 50_000_000L) {
+            tambahKabar(
+                "🏦 StockNext meminjamkan ${rp(cair)} ke " +
+                    "${b.nama} untuk modal berdagang (bunga " +
+                    "${(bunga * 100).toInt()}% per angsuran, 6x)."
+            )
+        }
+    }
+
+    /** Jam cicilan bot: berjalan tiap langkah pasar. Bayar
+     *  dari saldo; pokok + bunga kembali ke kas StockNext.
+     *  Tak mampu bayar: denda 5% dan tunggakan dicatat;
+     *  dua kali berturut-turut = LIKUIDASI paksa, meniru
+     *  aturan penyitaan pinjaman pemain. */
+    private fun prosesCicilanBot(langkah: Int) {
+        for (b in bots) {
+            if (!aktifBot(b) || b.utang <= 0L) continue
+            b.tempoBot -= langkah
+            if (b.tempoBot > 0) continue
+            b.tempoBot = TEMPO_CICILAN_BOT
+            val bayar = minOf(b.angsuranBot, b.utang)
+            if (b.saldo >= bayar) {
+                val pokokDibayar = bayar * b.utangPokok / b.utang
+                totalBungaStockNext += bayar - pokokDibayar
+                b.utangPokok -= pokokDibayar
+                b.saldo -= bayar
+                saldoStockNext += bayar
+                b.utang -= bayar
+                b.sisaTenorBot--
+                b.gagalBot = 0
+                if (b.utang <= 0L || b.sisaTenorBot <= 0) {
+                    b.utang = 0L
+                    b.utangPokok = 0L
+                    b.angsuranBot = 0L
+                    b.sisaTenorBot = 0
+                    catatPinjaman(b.nama, "LUNAS", bayar)
+                }
+            } else {
+                b.gagalBot++
+                b.utang += bayar * 5 / 100
+                catatPinjaman(b.nama, "GAGAL", bayar)
+                if (b.gagalBot >= 2) likuidasiBot(b)
+            }
+        }
+    }
+
+    /** Likuidasi paksa peminjam yang gagal bayar 2x
+     *  berturut-turut: seluruh sahamnya dibeli paksa oleh
+     *  kolam pada harga pasar (sebesar kas kolam yang ada,
+     *  kena fee + admin seperti penjualan biasa), hasilnya
+     *  ditambah saldo bot dipakai melunasi utang ke
+     *  StockNext; sisa utang yang tak tertagih
+     *  dihapusbukukan — risiko banknya, tanpa rupiah yang
+     *  diciptakan atau dimusnahkan. */
+    private fun likuidasiBot(b: BotState) {
+        var hasil = b.saldo
+        for ((idx, s) in semua.withIndex()) {
+            val lot = b.lot[idx]
+            if (lot <= 0) continue
+            val nilaiKotor = lot * 100L * s.harga
+            val dibayar = minOf(nilaiKotor, kasKolam)
+            val fee = (dibayar * FEE_BOT).toLong()
+            val admin = potongAdminJual(dibayar)
+            hasil += dibayar - fee - admin
+            kasKolam -= dibayar - fee
+            s.poolLot += lot
+            b.lot[idx] = 0
+            b.hargaRata[idx] = 0.0
+            b.hargaPuncak[idx] = 0.0
+            // Buangan besar menekan harga seperti jualan
+            // biasa, diskalakan kedalaman pasarnya.
+            s.sisaTekanan -= lot / kedalaman(s)
+            terapkanTekanan(s)
+        }
+        val utangLama = b.utang
+        val terbayar = minOf(hasil, utangLama)
+        saldoStockNext += terbayar
+        b.saldo = hasil - terbayar
+        b.utang = 0L
+        b.utangPokok = 0L
+        b.angsuranBot = 0L
+        b.sisaTenorBot = 0
+        b.gagalBot = 0
+        catatPinjaman(b.nama, "LIKUIDASI", terbayar)
+        tambahKabar(
+            "⚖️ ${b.nama} gagal membayar cicilan StockNext " +
+                "2x berturut-turut — seluruh sahamnya " +
+                "dilikuidasi paksa. Utang ${rp(utangLama)}, " +
+                "tertagih ${rp(terbayar)}" +
+                if (terbayar < utangLama)
+                    "; sisanya dihapusbukukan sebagai risiko StockNext."
+                else "."
+        )
     }
 
     /** Riwayat bot GUGUR (bangkrut): entri dipisah ";",
@@ -699,15 +918,17 @@ object DataSaham {
 
     /** Dampak order PEMAIN ke harga: pemain adalah bagian
      *  dari pasar, bukan penonton — belinya ikut mendorong
-     *  harga naik, jualnya ikut menekan (tiap 50 lot = 1
-     *  fraksi). Dampaknya PECAHAN dan menumpuk di penumpuk
+     *  harga naik, jualnya ikut menekan (di BBCA tiap 50
+     *  lot = 1 fraksi; di saham berfloat besar dampak per
+     *  lot mengecil sebanding kedalaman pasarnya).
+     *  Dampaknya PECAHAN dan menumpuk di penumpuk
      *  tekanan yang sama dengan arus bot: order kecil di
      *  bawah 50 lot tidak lagi menguap jadi nol — lima kali
      *  beli 10 lot sama kuatnya dengan sekali beli 50 lot.
      *  lotBersih positif = beli, negatif = jual. */
     fun dampakOrderPemain(s: SahamState, lotBersih: Int) {
         if (lotBersih == 0) return
-        s.sisaTekanan += lotBersih / 50.0
+        s.sisaTekanan += lotBersih / (kedalaman(s) / 2.0)
         terapkanTekanan(s)
     }
 
@@ -730,15 +951,6 @@ object DataSaham {
         val beli: Boolean,
         var sisa: Int,
         var terisi: Int = 0
-    )
-
-    /** Nama cadangan untuk bot pengganti saat ada bot bangkrut. */
-    private val NAMA_CADANGAN = listOf(
-        "Juragan88", "Bu Ratna", "Kang Asep", "Mbak Sinta",
-        "Pak Bowo", "Neng Geulis", "Om Ferry", "AnakKost",
-        "SultanKecil", "Bu Haji", "KakekLegend", "MissCuan",
-        "BangTigor", "DaraTrader", "BosKecil", "NyonyaBesar",
-        "TraderFajar", "DewaBaru", "PemainBaru", "SiUnyu"
     )
 
     /** Pembukuan kepemilikan sesudah bot membeli `lot` lot:
@@ -938,12 +1150,13 @@ object DataSaham {
             skorBeli += (s.momentum - 1.0) * faktorFomo
         }
         val arus = arusTerakhir[idx]
-        if (arus >= 150) {
+        val ambangArus = kedalaman(s) * 1.5
+        if (arus >= ambangArus) {
             // Langkah lalu ramai membeli: ikut masuk.
-            skorBeli += minOf(arus / 300.0, 1.5)
-        } else if (arus <= -150) {
+            skorBeli += minOf(arus / (kedalaman(s) * 3.0), 1.5)
+        } else if (arus <= -ambangArus) {
             // Langkah lalu ramai menjual: ikut panik.
-            skorJual += minOf(-arus / 300.0, 1.5)
+            skorJual += minOf(-arus / (kedalaman(s) * 3.0), 1.5)
         }
 
         // Posisi sedang untung besar dan tren masih naik: bot
@@ -979,6 +1192,18 @@ object DataSaham {
             (b.gaya == GAYA_MOMENTUM && s.momentum < 0.3)
         if (perubahan >= 990.0) skorBeli -= 3.0
         if (perubahan <= -79.0) skorJual -= 3.0
+        // PINJAMAN STOCKNEXT: bot yang sudah yakin membeli
+        // tapi tunainya tak cukup untuk jumlah yang berarti
+        // (kurang dari ±10 lot) boleh meminjam dulu dari
+        // kas StockNext — sesudah cair, blok beli di bawah
+        // berjalan dengan saldo barunya.
+        if (skorBeli > 1.0 && skorBeli >= skorJual &&
+            !dilarangBeli && b.utang <= 0L &&
+            b.saldo < hargaLot * 10
+        ) {
+            pinjamKeStockNext(b, hargaLot)
+        }
+
         if (skorBeli > 1.0 && skorBeli >= skorJual &&
             b.saldo >= hargaLot && !dilarangBeli
         ) {
@@ -1012,6 +1237,19 @@ object DataSaham {
         }
         return null
     }
+
+    /** Kedalaman pasar: berapa lot arus kolam yang
+     *  dibutuhkan untuk menumpuk SATU satuan tekanan harga.
+     *  Dulu rata 100 lot untuk semua saham — padahal float
+     *  BUMI 40x float BBCA dengan harga 66x lebih murah,
+     *  jadi volume lot BUMI raksasa dan order biasa
+     *  melempar harganya ribuan poin (pernah 1.600 -> 64
+     *  -> terbang lagi). Sekarang kedalaman sebanding
+     *  float awal: BBCA 100 (tetap), BUMI 4.000, SPCX ±133.
+     *  Saham berfloat besar memang harus lebih berat
+     *  digoyang — di pasar sungguhan pun begitu. */
+    private fun kedalaman(s: SahamState): Double =
+        maxOf(100.0, poolAwalLot(s) / 150.0)
 
     /** Menerapkan sisa tekanan harga yang sudah mencapai
      *  ambang (maks 3 fraksi sekali terapan). Tekanan yang
@@ -1090,7 +1328,7 @@ object DataSaham {
                 catatBeliBot(ord.bot, idx, s, isi)
                 ord.sisa -= isi; ord.terisi += isi
                 netKolam += isi
-                s.sisaTekanan += isi / 100.0
+                s.sisaTekanan += isi / kedalaman(s)
                 if (terapkanTekanan(s)) bergerak = true
             }
         }
@@ -1113,7 +1351,7 @@ object DataSaham {
                 catatJualBot(ord.bot, idx, s, isi)
                 ord.sisa -= isi; ord.terisi += isi
                 netKolam -= isi
-                s.sisaTekanan -= isi / 100.0
+                s.sisaTekanan -= isi / kedalaman(s)
                 if (terapkanTekanan(s)) bergerak = true
             }
         }
@@ -1159,7 +1397,7 @@ object DataSaham {
             s.value += totalTerisi * 100L * s.harga
         }
         if (laten != 0) {
-            s.sisaTekanan += laten / 100.0
+            s.sisaTekanan += laten / kedalaman(s)
             if (terapkanTekanan(s)) bergerak = true
         }
         arusTerakhir[idx] = netKolam
@@ -1172,30 +1410,30 @@ object DataSaham {
         else "$kabarBot\n\n$baris"
     }
 
-    /** Dua urusan akhir langkah:
-     *  1) KEMATIAN: bot yang kekayaannya jatuh di bawah batas
-     *     hidupnya dinyatakan gugur — saham dan sisa uangnya
-     *     disita ke kolam, kegugurannya dicatat di riwayat,
-     *     dan SLOTNYA DIKOSONGKAN (tidak lagi berdagang,
-     *     tidak tampil di peringkat).
-     *  2) PROMOSI STOCKNEXT: bila ada slot kosong dan kas
-     *     StockNext (kumpulan biaya admin 3%) sudah mencapai
-     *     Rp 10 juta, SELURUH kas dibelanjakan SEKALIGUS untuk
-     *     promosi: pendatang masuk ke slot-slot kosong dengan
-     *     total modal SEPULUH KALI kas yang dibelanjakan (kas
-     *     Rp 100 juta mendatangkan total modal Rp 1 miliar),
-     *     dipecah berbobot acak ke semua slot kosong — satu
-     *     orang bila slotnya satu. Kas StockNext habis jadi
-     *     nol; sembilan per sepuluh modal pendatang adalah
-     *     uang luar yang ditarik promosi masuk ke pasar, jadi
-     *     inilah satu-satunya pintu uang baru sesudah sistem
-     *     lama (pengganti gratis) dimatikan. Di bawah Rp 10
-     *     juta kas dibiarkan menumpuk dulu: promosi receh hanya
-     *     mendatangkan pedagang lemah yang langsung gugur. */
+    /** Urusan akhir langkah: KEMATIAN. Bot yang kekayaannya
+     *  (dinilai dari pokok utangnya, bukan bunga berjalan)
+     *  jatuh di bawah batas hidupnya dinyatakan gugur —
+     *  sahamnya disita ke float kolam, sisa uangnya melunasi
+     *  utang StockNext lebih dulu baru masuk kas kolam,
+     *  kegugurannya dicatat di riwayat, dan SLOTNYA
+     *  DIKOSONGKAN seterusnya (tidak lagi berdagang, tidak
+     *  tampil di peringkat). Tidak ada promosi dan tidak
+     *  ada pendatang pengganti lagi: StockNext sekarang
+     *  bank peminjam, bukan pencetak bot. */
     private fun periksaBangkrut(): Boolean {
         var ada = false
         for (b in bots) {
             if (!aktifBot(b)) continue
+            // Bot yang sedang meminjam TIDAK digugur oleh
+            // aturan umum ini selama pinjamannya berjalan:
+            // nasibnya diatur aturan pinjamannya sendiri
+            // (gagal bayar 2x = likuidasi oleh StockNext).
+            // Tanpa ini, peminjam kecil langsung mati di
+            // sini begitu bunga flat dibebankan — padahal
+            // uangnya baru saja diputar. Sesudah utangnya
+            // lunas atau terlikuidasi, aturan umum berlaku
+            // lagi seperti biasa.
+            if (b.utang > 0L) continue
             val ambang = maxOf(7_500_000L, b.saldoAwal / 20)
             val kekayaanAkhir = kekayaanBot(b)
             if (kekayaanAkhir >= ambang) continue
@@ -1208,13 +1446,23 @@ object DataSaham {
                 b.hargaPuncak[idx] = 0.0
                 b.dingin[idx] = 0
             }
-            // Sisa uang tunai bot yang bangkrut DISITA ke kolam
-            // publik (dibagi rata ke kedua saham) — tidak ada
-            // rupiah yang lenyap dari sistem.
+            // Sisa uang tunai bot yang bangkrut DISITA:
+            // utangnya ke StockNext dilunasi LEBIH DULU dari
+            // tunai sitaan, barulah sisanya masuk kas kolam
+            // publik. Utang yang tak tertagih dari sitaan
+            // dihapusbukukan — tidak ada rupiah yang lenyap
+            // atau tercipta dari sistem.
             val sisa = b.saldo
             if (sisa > 0) {
-                kasKolam += sisa
+                val bayarUtang = minOf(sisa, b.utang)
+                if (bayarUtang > 0) saldoStockNext += bayarUtang
+                kasKolam += sisa - bayarUtang
             }
+            b.utang = 0L
+            b.utangPokok = 0L
+            b.angsuranBot = 0L
+            b.sisaTenorBot = 0
+            b.gagalBot = 0
             // Abadikan kegugurannya di riwayat SEBELUM slotnya
             // dikosongkan.
             catatGugur(b, kekayaanAkhir)
@@ -1225,49 +1473,10 @@ object DataSaham {
             tambahKabar(
                 "💥 $namaLama bangkrut dan keluar dari pasar. " +
                     "Asetnya disita ke kolam publik; kegugurannya " +
-                    "tercatat di Riwayat Bot Gugur. Slotnya kosong " +
-                    "sampai StockNext menggelar promosi pengganti."
-            )
-            ada = true
-        }
-        val kosong = bots.filter { !aktifBot(it) }
-        if (kosong.isNotEmpty() && saldoStockNext >= 10_000_000L) {
-            val kas = saldoStockNext
-            saldoStockNext = 0L
-            val totalDatang = kas * 10
-            // Pecah total modal pendatang ke semua slot kosong
-            // berbobot acak; orang terakhir menerima sisa
-            // pembagiannya agar jumlahnya pas sepuluh kali kas.
-            val bobot = kosong.map { Random.nextLong(1, 101) }
-            val totalBobot = bobot.sum()
-            var tersalurkan = 0L
-            val pendatang = mutableListOf<String>()
-            kosong.forEachIndexed { i, b ->
-                val modal = if (i == kosong.lastIndex) {
-                    totalDatang - tersalurkan
-                } else {
-                    totalDatang * bobot[i] / totalBobot
-                }
-                tersalurkan += modal
-                val terpakai = bots.map { it.nama }.toSet()
-                var namaBaru = NAMA_CADANGAN.firstOrNull { it !in terpakai }
-                if (namaBaru == null) {
-                    do {
-                        namaBaru = "Pendatang" + Random.nextInt(100, 1000)
-                    } while (namaBaru in terpakai)
-                }
-                b.nama = namaBaru
-                b.gaya = Random.nextInt(4)
-                b.saldoAwal = modal
-                b.saldo = modal
-                pendatang.add("$namaBaru (${rp(modal)})")
-            }
-            tambahKabar(
-                "📣 PROMOSI BESAR StockNext: seluruh kas admin " +
-                    "${rp(kas)} dibelanjakan sekaligus — " +
-                    "${kosong.size} pendatang masuk dengan total " +
-                    "modal ${rp(totalDatang)} (10x kas): " +
-                    pendatang.joinToString(", ") + "."
+                    "tercatat di Riwayat Bot Gugur. Slotnya " +
+                    "kosong seterusnya — StockNext tidak lagi " +
+                    "mendatangkan pengganti; kasnya sekarang " +
+                    "dipinjamkan ke bot yang butuh modal beli."
             )
             ada = true
         }
@@ -1333,6 +1542,7 @@ object DataSaham {
                 arusTerakhir[idx] = arusTerakhir[idx] / 2
             }
         }
+        prosesCicilanBot(langkah)
         if (periksaBangkrut()) adaGerakan = true
         return adaGerakan
     }
@@ -1349,7 +1559,10 @@ object DataSaham {
         for ((idx, s) in semua.withIndex()) {
             total += b.lot[idx] * 100L * s.harga
         }
-        return total
+        // Kekayaan BERSIH: dikurangi utang StockNext yang
+        // masih berjalan (seperti kekayaan pemain dikurangi
+        // utang banknya).
+        return total - b.utang
     }
 
     /** Satu baris papan peringkat. */
@@ -1419,6 +1632,8 @@ object DataSaham {
         totalGugur = p.getInt("totalGugur", 0)
         totalRugiGugur = p.getLong("totalRugiGugur", 0L)
         saldoStockNext = p.getLong("saldoStockNext", 0L)
+        totalBungaStockNext = p.getLong("totalBungaStockNext", 0L)
+        catatanPinjaman = p.getString("catatanPinjaman", "") ?: ""
         // Kas kolam bersama; simpanan versi lama yang masih
         // per saham digabungkan sekali menjadi pot bersama.
         kasKolam = if (p.contains("kasKolam")) {
@@ -1471,6 +1686,13 @@ object DataSaham {
             b.gaya = p.getInt("bot${i}_gaya", b.gaya)
             b.saldoAwal = p.getLong("bot${i}_awal", b.saldoAwal)
             b.saldo = p.getLong("bot${i}_saldo", b.saldoAwal)
+            b.utang = p.getLong("bot${i}_utang", 0L)
+            b.utangPokok = p.getLong("bot${i}_utangPokok", 0L)
+            b.angsuranBot = p.getLong("bot${i}_angsuranBot", 0L)
+            b.sisaTenorBot = p.getInt("bot${i}_sisaTenorBot", 0)
+            b.tempoBot = p.getInt("bot${i}_tempoBot", 0)
+            b.gagalBot = p.getInt("bot${i}_gagalBot", 0)
+            b.bungaBot = p.getFloat("bot${i}_bungaBot", 0f).toDouble()
             for ((idx, s) in semua.withIndex()) {
                 b.lot[idx] = p.getInt("bot${i}_${s.kode}_lot", 0)
                 b.hargaRata[idx] =
@@ -1508,6 +1730,8 @@ object DataSaham {
         e.putInt("totalGugur", totalGugur)
         e.putLong("totalRugiGugur", totalRugiGugur)
         e.putLong("saldoStockNext", saldoStockNext)
+        e.putLong("totalBungaStockNext", totalBungaStockNext)
+        e.putString("catatanPinjaman", catatanPinjaman)
         e.putString("kabarBot", kabarBot)
         for (s in semua) {
             val k = s.kode + "_"
@@ -1538,6 +1762,13 @@ object DataSaham {
             e.putInt("bot${i}_gaya", b.gaya)
             e.putLong("bot${i}_awal", b.saldoAwal)
             e.putLong("bot${i}_saldo", b.saldo)
+            e.putLong("bot${i}_utang", b.utang)
+            e.putLong("bot${i}_utangPokok", b.utangPokok)
+            e.putLong("bot${i}_angsuranBot", b.angsuranBot)
+            e.putInt("bot${i}_sisaTenorBot", b.sisaTenorBot)
+            e.putInt("bot${i}_tempoBot", b.tempoBot)
+            e.putInt("bot${i}_gagalBot", b.gagalBot)
+            e.putFloat("bot${i}_bungaBot", b.bungaBot.toFloat())
             for ((idx, s) in semua.withIndex()) {
                 e.putInt("bot${i}_${s.kode}_lot", b.lot[idx])
                 e.putFloat(
@@ -1763,6 +1994,13 @@ object DataSaham {
             b.hargaRata.fill(0.0)
             b.hargaPuncak.fill(0.0)
             b.dingin.fill(0)
+            b.utang = 0L
+            b.utangPokok = 0L
+            b.angsuranBot = 0L
+            b.sisaTenorBot = 0
+            b.tempoBot = 0
+            b.gagalBot = 0
+            b.bungaBot = 0.0
         }
         laporanPulang = ""
         aktivitasPasar = ""
@@ -1771,6 +2009,8 @@ object DataSaham {
         totalGugur = 0
         totalRugiGugur = 0L
         saldoStockNext = 0L
+        totalBungaStockNext = 0L
+        catatanPinjaman = ""
         simpan(c)
     }
 }

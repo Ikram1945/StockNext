@@ -40,18 +40,6 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Akun resmi aplikasi: terpancang, bukan peserta -->
-    <TextView
-        android:id="@+id/tvAkunStockNext"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:background="#0D1D3D"
-        android:padding="12dp"
-        android:text="🏛️ StockNext — akun resmi aplikasi"
-        android:textColor="#E8C33D"
-        android:textSize="14sp" />
-
     <!-- Posisi pengguna -->
     <TextView
         android:id="@+id/tvPosisiSaya"
@@ -68,7 +56,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="Seratus bot ikut membeli dan menjual BBCA &amp; BUMI di pasar yang sama denganmu — arus order mereka ikut menggerakkan harga. Kekayaan = tunai + nilai saham (kekayaanmu dikurangi utang bank yang masih berjalan)."
+        android:text="Seratus bot ikut membeli dan menjual BBCA, BUMI &amp; SPCX di pasar yang sama denganmu — arus order mereka ikut menggerakkan harga. Kekayaan yang dipajang adalah kekayaan BERSIH: tunai + nilai saham − utang (utang bank untukmu, utang StockNext untuk bot)."
         android:textColor="#8A94A6"
         android:textSize="12sp" />
 
