@@ -71,6 +71,11 @@ class SahamState(
      *  kecil menumpuk di sini sampai menjadi 1 fraksi penuh,
      *  supaya order kecil pun akhirnya terasa di harga. */
     var sisaTekanan: Double = 0.0
+
+    /** Jejak harga terakhir (maks 240 titik, satu titik per
+     *  detak mesin) — bahan grafik garis di halaman saham.
+     *  Tersimpan sebagai deretan angka dipisah koma. */
+    val historiHarga: MutableList<Int> = mutableListOf()
 }
 
 /**
@@ -631,6 +636,9 @@ object DataSaham {
         // Momentum terukur meluruh bila tidak ada tekanan
         // order baru yang menggerakkan harga.
         s.momentum *= 0.94
+        // Catat titik grafik: satu titik per detak.
+        s.historiHarga.add(s.harga)
+        while (s.historiHarga.size > 240) s.historiHarga.removeAt(0)
         return false
     }
 
@@ -1119,8 +1127,13 @@ object DataSaham {
                 ord.bot.dingin[idx] = ISTIRAHAT_BOT
                 catatAktivitas(ord.bot.nama, "BELI", s.kode, ord.terisi, s.harga)
             } else {
-                ord.bot.dingin[0] = maxOf(ord.bot.dingin[0], ISTIRAHAT_JUAL)
-                ord.bot.dingin[1] = maxOf(ord.bot.dingin[1], ISTIRAHAT_JUAL)
+                // Istirahat jual berlaku untuk SEMUA saham
+                // (indeks ditulis satu-satu dulu saat saham
+                // masih dua; SPCX sempat terlewat).
+                for (i in ord.bot.dingin.indices) {
+                    ord.bot.dingin[i] =
+                        maxOf(ord.bot.dingin[i], ISTIRAHAT_JUAL)
+                }
                 catatAktivitas(ord.bot.nama, "JUAL", s.kode, ord.terisi, s.harga)
             }
         }
@@ -1440,6 +1453,13 @@ object DataSaham {
             s.sisaFase = p.getInt(k + "sisaFase", 30)
             s.berita = p.getString(k + "berita", "") ?: ""
             s.poolLot = p.getInt(k + "poolLot", poolAwalLot(s))
+            s.historiHarga.clear()
+            val jejak = p.getString(k + "histori", "") ?: ""
+            if (jejak.isNotEmpty()) {
+                jejak.split(",").mapNotNull { it.toIntOrNull() }
+                    .forEach { s.historiHarga.add(it) }
+            }
+            if (s.historiHarga.isEmpty()) s.historiHarga.add(s.harga)
             s.sisaTekanan = p.getFloat(k + "sisaTekanan", 0f).toDouble()
             s.sisaBerita = p.getInt(k + "sisaBerita", 0)
             s.sentimenBerita = p.getInt(k + "sentimenBerita", 0)
@@ -1506,6 +1526,7 @@ object DataSaham {
             e.putInt(k + "sisaFase", s.sisaFase)
             e.putString(k + "berita", s.berita)
             e.putInt(k + "poolLot", s.poolLot)
+            e.putString(k + "histori", s.historiHarga.joinToString(","))
             e.putFloat(k + "sisaTekanan", s.sisaTekanan.toFloat())
             e.putInt(k + "sisaBerita", s.sisaBerita)
             e.putInt(k + "sentimenBerita", s.sentimenBerita)
@@ -1730,6 +1751,7 @@ object DataSaham {
             s.lot = 0
             s.hargaRata = 0.0
             s.poolLot = poolAwalLot(s)
+            s.historiHarga.clear()
         }
         for ((i, b) in bots.withIndex()) {
             val awalBot = ROSTER_AWAL[i]

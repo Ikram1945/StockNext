@@ -46,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvNamaPerusahaan: TextView
     private lateinit var tvBerita: TextView
     private lateinit var tvKolam: TextView
+    private lateinit var grafik: GrafikHargaView
     private lateinit var tvHarga: TextView
     private lateinit var tvPerubahan: TextView
     private lateinit var tvWaktuUpdate: TextView
@@ -117,6 +118,7 @@ class MainActivity : AppCompatActivity() {
         tvNamaPerusahaan = findViewById(R.id.tvNamaPerusahaan)
         tvBerita = findViewById(R.id.tvBerita)
         tvKolam = findViewById(R.id.tvKolam)
+        grafik = findViewById(R.id.grafikHarga)
         tvHarga = findViewById(R.id.tvHarga)
         tvPerubahan = findViewById(R.id.tvPerubahan)
         tvWaktuUpdate = findViewById(R.id.tvWaktuUpdate)
@@ -293,6 +295,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun perbaruiHarga() {
         tvHarga.text = teksAngka(s.harga)
+        grafik.data = s.historiHarga.toList()
+        grafik.naik = s.harga >= s.prevClose
         tvKolam.text = "Kolam publik: sisa stok " +
             "${teksAngka(s.poolLot)} lot • kas bersama " +
             teksRp(DataSaham.kasKolam) +
