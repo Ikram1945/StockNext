@@ -326,17 +326,22 @@ object DataSaham {
         val target = minOf(b.saldoAwal / 3, 300_000_000L)
         val cair = minOf(target, saldoStockNext)
         if (cair < hargaLot * 2) return // terlalu kecil
-        // Tenor PANJANG supaya angsuran MURAH: 12 / 24 /
-        // 36 kali menurut besar pinjaman terhadap modal
-        // awal. Bunganya tetap jenjang modal (maks 5%
-        // per angsuran) TANPA pengali tenor — tenor
-        // panjang tidak lagi dihukum bunga lebih mahal;
-        // bayaran per angsuran menyusut karena pokoknya
-        // dihampar lebih lama.
+        // Tenor PANJANG supaya angsuran MURAH, dan sekarang
+        // berlaku untuk SEMUA peminjam (bukan cuma pinjaman
+        // kebangkitan): 12 / 24 / 48 / 64 / sampai 120 kali
+        // menurut besar pinjaman terhadap modal awal —
+        // makin besar pinjamannya, makin panjang napasnya.
+        // Bunganya tetap jenjang modal (maks 5% per
+        // angsuran) TANPA pengali tenor — tenor panjang
+        // tidak lagi dihukum bunga lebih mahal; bayaran
+        // per angsuran menyusut karena pokoknya dihampar
+        // lebih lama.
         val tenor = when {
-            cair <= b.saldoAwal / 6 -> 12
-            cair <= b.saldoAwal / 3 -> 24
-            else -> 36
+            cair <= b.saldoAwal / 12 -> 12
+            cair <= b.saldoAwal / 8 -> 24
+            cair <= b.saldoAwal / 6 -> 48
+            cair <= b.saldoAwal / 4 -> 64
+            else -> 120
         }
         val bunga = bungaKreditBot(b)
         saldoStockNext -= cair
@@ -1529,7 +1534,7 @@ object DataSaham {
 
     /** Bot yang mengambil keputusan penuh per langkah
      *  (bergiliran) — lihat langkahBot. */
-    private const val AKTIF_PER_LANGKAH = 30
+    private const val AKTIF_PER_LANGKAH = 45
     private const val ISTIRAHAT_JUAL = 75
 
     /** Biaya transaksi bot (broker + pajak): 0,25% per sisi,
@@ -1539,10 +1544,10 @@ object DataSaham {
     /** Peluang seorang bot bertindak pada satu saham dalam satu
      *  langkah (1,5 detik), menurut gayanya. */
     private fun peluangAksiBot(gaya: Int): Double = when (gaya) {
-        GAYA_MOMENTUM -> 0.38
-        GAYA_ACAK -> 0.34
-        GAYA_VALUE -> 0.30
-        else -> 0.24 // konservatif: paling pelan, tetap bergerak
+        GAYA_MOMENTUM -> 0.46
+        GAYA_ACAK -> 0.42
+        GAYA_VALUE -> 0.38
+        else -> 0.32 // konservatif: paling pelan, tetap bergerak
     }
 
     /** Mendorong harga sejumlah fraksi karena arus order, tetap
@@ -1879,7 +1884,7 @@ object DataSaham {
         // kas StockNext — sesudah cair, blok beli di bawah
         // berjalan dengan saldo barunya. Pemicunya sengaja
         // longgar supaya peminjam tidak langka.
-        if (skorBeli > 1.0 && skorBeli >= skorJual &&
+        if (skorBeli > 0.8 && skorBeli >= skorJual &&
             !dilarangBeli && b.utang <= 0L &&
             b.dinginPinjam <= 0 &&
             b.saldo < hargaLot * 25
@@ -1887,7 +1892,7 @@ object DataSaham {
             pinjamKeStockNext(b, hargaLot)
         }
 
-        if (skorBeli > 1.0 && skorBeli >= skorJual &&
+        if (skorBeli > 0.8 && skorBeli >= skorJual &&
             saldoBelanja(b) >= hargaLot && !dilarangBeli
         ) {
             val bagian = when (b.gaya) {
@@ -1906,7 +1911,7 @@ object DataSaham {
             return PesananBot(b, true, lotBeli)
         }
 
-        if (skorJual > 1.0 && dimiliki > 0) {
+        if (skorJual > 0.8 && dimiliki > 0) {
             val bagianJual = when (b.gaya) {
                 GAYA_MOMENTUM -> 0.7
                 GAYA_VALUE -> 0.6
@@ -1928,11 +1933,11 @@ object DataSaham {
      *  jadi volume lot BUMI raksasa dan order biasa
      *  melempar harganya ribuan poin (pernah 1.600 -> 64
      *  -> terbang lagi). Sekarang kedalaman sebanding
-     *  float awal: BBCA 100 (tetap), BUMI 4.000, SPCX ±133.
+     *  float awal: BBCA 100 (lantai), BUMI 2.400, SPCX 100 (lantai) — pembagi dilonggarkan 150 -> 250 supaya saham biasa lebih hidup.
      *  Saham berfloat besar memang harus lebih berat
      *  digoyang — di pasar sungguhan pun begitu. */
     private fun kedalaman(s: SahamState): Double =
-        maxOf(100.0, poolAwalLot(s) / 150.0)
+        maxOf(100.0, poolAwalLot(s) / 250.0)
 
     /** Menerapkan sisa tekanan harga yang sudah mencapai
      *  ambang (maks 3 fraksi sekali terapan). Tekanan yang
@@ -2157,7 +2162,7 @@ object DataSaham {
         antrianBangkit = antrian.drop(1).joinToString(";") {
             "${it.nama}|${it.gaya}|${it.modalAwal}"
         }
-        dinginBangkit = 1000
+        dinginBangkit = 250
         totalBangkit++
         catatPinjaman(calon.nama, "BANGKIT", pokok)
         tambahKabar(
@@ -2228,7 +2233,7 @@ object DataSaham {
             // ditunda dulu — bot yang baru saja gugur tidak
             // hidup lagi di langkah yang sama, dan pasar
             // yang sedang berduka tidak dibanjiri pendatang.
-            dinginBangkit = maxOf(dinginBangkit, 250)
+            dinginBangkit = maxOf(dinginBangkit, 100)
             val namaLama = b.nama
             b.nama = ""
             b.saldo = 0L
