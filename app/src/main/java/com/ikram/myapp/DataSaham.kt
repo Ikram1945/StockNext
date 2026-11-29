@@ -277,19 +277,30 @@ object DataSaham {
         bots.filter { aktifBot(it) && it.utang > 0 }
             .sortedByDescending { it.utang }
 
-    /** Biaya admin penjualan: 3% dari nilai kotor penjualan,
-     *  dipotong dari hasil penjual dan masuk ke akun resmi
-     *  StockNext. Berlaku untuk SEMUA penjualan — bot maupun
-     *  pemain, tercocokkan antar peserta maupun ke kolam,
-     *  sukarela maupun sita paksa. Mengembalikan besar
-     *  potongannya. Uangnya berpindah dari penjual, tidak
-     *  diciptakan dari ketiadaan. */
-    fun potongAdminJual(nilaiKotor: Long): Long {
+    /** Biaya admin penjualan, dipotong dari hasil penjual
+     *  dan masuk ke akun resmi StockNext. Berlaku untuk
+     *  SEMUA penjualan — bot maupun pemain, tercocokkan
+     *  antar peserta maupun ke kolam, sukarela maupun
+     *  sita paksa. Tarifnya BERJENJANG menurut aset
+     *  penjual (aturan pengguna): aset di atas Rp 1
+     *  miliar hanya kena 1% — tarif rata 3% terasa
+     *  mencekik pada penjualan raksasa — di bawah itu
+     *  tetap 3%. Mengembalikan besar potongannya.
+     *  Uangnya berpindah dari penjual, tidak diciptakan
+     *  dari ketiadaan. */
+    fun potongAdminJual(nilaiKotor: Long, asetPenjual: Long = 0L): Long {
         if (nilaiKotor <= 0) return 0L
-        val admin = nilaiKotor * 3 / 100
+        val persen = if (asetPenjual > 1_000_000_000L) 1L else 3L
+        val admin = nilaiKotor * persen / 100
         saldoStockNext += admin
         return admin
     }
+
+    /** Total aset pemain: tunai + nilai saham berjalan
+     *  dikurangi utang bank yang masih berjalan — ukuran
+     *  yang sama dengan kekayaan pemain di papan
+     *  peringkat. Dipakai tarif admin jual berjenjang. */
+    fun asetPemain(): Long = saldo + totalNilaiSaham() - sisaUtang
 
     // ===== StockNext sebagai bank para bot =====
 
@@ -391,7 +402,7 @@ object DataSaham {
                 if (isi <= 0) break
                 val nilai = hargaLot * isi
                 val fee = (nilai * FEE_BOT).toLong()
-                val admin = potongAdminJual(nilai)
+                val admin = potongAdminJual(nilai, kekayaanBot(b))
                 b.saldo += nilai - fee - admin
                 s.poolUang -= nilai - fee
                 s.poolLot += isi
@@ -456,7 +467,7 @@ object DataSaham {
             val nilaiKotor = lot * 100L * s.harga
             val dibayar = minOf(nilaiKotor, kasKolam)
             val fee = (dibayar * FEE_BOT).toLong()
-            val admin = potongAdminJual(dibayar)
+            val admin = potongAdminJual(dibayar, kekayaanBot(b))
             hasil += dibayar - fee - admin
             kasKolam -= dibayar - fee
             s.poolLot += lot
@@ -523,6 +534,48 @@ object DataSaham {
      *  harganya liar — 25 lot per satuan tekanan. */
     private const val KEDALAMAN_WARAN = 25.0
 
+    // ===== Jam tutup pasar saham (aturan pengguna) =====
+    // Pasar saham berjalan dalam SESI 12 jam, lalu seluruh
+    // saham BERISTIRAHAT 1 jam (jam tutup): tidak ada
+    // perdagangan saham, harga membeku. Saat pasar dibuka
+    // lagi, perhitungan dihitung ulang dari harga terakhir
+    // tiap saham — gulungHari menjadikan harga terakhir
+    // patokan baru (prevClose), jadi band ARA/ARB sesi
+    // berikutnya berpatok ke sana dan perubahan hari
+    // kembali 0%. Itu melepaskan kunci pembeli: skor beli
+    // gaya VALUE memuat -perubahan x 0,45 dan KONSERVATIF
+    // -perubahan x 0,3, jadi saham yang sudah "+578% hari
+    // ini" praktis mustahil dibeli kedua gaya berduit itu;
+    // patokan baru membuat mereka masuk lagi. Waran TIDAK
+    // ikut tutup — instrumen sampingan bersiklus sendiri.
+    // 1 langkah = 1,5 detik: 12 jam = 28.800 langkah,
+    // 1 jam = 2.400 langkah.
+    const val LANGKAH_SESI = 28_800
+    const val LANGKAH_TUTUP = 2_400
+    var pasarTutup: Boolean = false
+    var sisaTutup: Int = 0
+    var langkahSesi: Int = 0
+
+    /** Format sisa langkah menjadi teks rentang waktu. */
+    private fun teksRentangLangkah(langkah: Int): String {
+        val detik = (langkah * 3) / 2
+        return when {
+            detik >= 3600 -> "±${detik / 3600}j ${(detik % 3600) / 60}m"
+            detik >= 60 -> "±${detik / 60} mnt"
+            else -> "±$detik dtk"
+        }
+    }
+
+    /** Teks status sesi pasar untuk UI. */
+    fun teksStatusPasar(): String =
+        if (pasarTutup) {
+            "🔴 Jam tutup — seluruh saham beristirahat, " +
+                "buka lagi ${teksRentangLangkah(sisaTutup)}"
+        } else {
+            "🟢 Pasar buka — jam tutup dalam " +
+                teksRentangLangkah(LANGKAH_SESI - langkahSesi)
+        }
+
     var waranFase: Int = FASE_PRAPESAN
     var waranNama: String = ""
     var waranKode: String = ""
@@ -580,7 +633,20 @@ object DataSaham {
             50, 100, 150, 200, 250, 500, 750, 1000
         ).random()
         waranHarga = waranHargaIpo
-        waranPoolLot = Random.nextInt(20_000, 100_001)
+        // Float berbasis NILAI RUPIAH, bukan lot tetap:
+        // pra-pesan bot berdenominasi rupiah (persen dari
+        // kasnya), jadi float lot tetap membuat rasio
+        // langganan runtuh di harga IPO tinggi — uang yang
+        // sama hanya membeli sedikit lot, antrean tidak
+        // pernah penuh, harga pembuka tidak pernah
+        // melesat. Nilainya dikalibrasi ke skala antrean
+        // bot yang sebenarnya (terukur: total pra-pesan
+        // berkumpul di kisaran puluhan juta) — float
+        // Rp 30-90jt membuat antrean kerap penuh di
+        // semua harga IPO.
+        val nilaiFloat = Random.nextLong(30_000_000L, 90_000_001L)
+        waranPoolLot = (nilaiFloat / (waranHargaIpo * 100L))
+            .toInt().coerceIn(200, 40_000)
         waranPoolUang = 0L
         waranTekanan = 0.0
         waranFase = FASE_PRAPESAN
@@ -593,15 +659,15 @@ object DataSaham {
         waranKejar.clear()
         for ((i, b) in bots.withIndex()) {
             if (!aktifBot(b)) continue
-            if (Random.nextFloat() >= 0.55f) continue
+            if (Random.nextFloat() >= 0.75f) continue
             // Waran itu lauk spekulasi, bukan makanan pokok:
             // pesanan dibatasi maksimal 10% kekayaan bot.
             // Partisipasinya sengaja ramai & ukurannya
             // digedein supaya pra-pesan kerap MEMBLUDAK
             // melewati float — syarat lonjakan IPO.
             val anggaran = minOf(
-                (saldoBelanja(b) * Random.nextDouble(0.02, 0.06)).toLong(),
-                (kekayaanBot(b) * 0.10).toLong()
+                (saldoBelanja(b) * Random.nextDouble(0.06, 0.12)).toLong(),
+                (kekayaanBot(b) * 0.25).toLong()
             )
             val lot =
                 (anggaran / (waranHargaIpo * 100L)).toInt()
@@ -623,7 +689,11 @@ object DataSaham {
         val rasio = if (totalMinta > waranPoolLot && totalMinta > 0)
             waranPoolLot.toDouble() / totalMinta else 1.0
         if (waranPraLot > 0) {
-            val isi = (waranPraLot * rasio).toInt()
+            var isi = (waranPraLot * rasio).toInt()
+            // Jatah minimum pemain: pra-pesan yang sah tidak
+            // pernah dibulatkan pro-rata menjadi nol selama
+            // float masih ada — ia sudah membayar di muka.
+            if (isi == 0 && waranPoolLot > 0) isi = 1
             val biayaIsi = isi * 100L * waranHargaIpo
             val kembali = waranPraBayar - biayaIsi
             if (kembali > 0L) saldo += kembali
@@ -659,18 +729,24 @@ object DataSaham {
             waranPoolLot -= isi
         }
         praPesanBot.clear()
-        // LONJAKAN IPO: bila pra-pesan membludak melewati
-        // float, pasar membuka DI ATAS harga IPO — makin
-        // besar kelebihannya makin tinggi lompatnya
-        // (tutup +150%). Pengisi tetap membayar harga IPO;
-        // keuntungan kertas itu hadiah antrean mereka,
-        // persis IPO sungguhan yang oversubscribed.
+        // LONJAKAN IPO: pasar membuka DI ATAS harga IPO
+        // mengikuti kepenuhan antrean — langganan di atas
+        // 70% float sudah mengangkat harga pembuka
+        // (antrean nyaris penuh = barang langka); lewat
+        // 100% naiknya menanjak sampai tutup +150%.
+        // Pengisi tetap membayar harga IPO; keuntungan
+        // kertas itu hadiah antrean mereka, persis IPO
+        // sungguhan yang diburu.
         var persenNaik = 0.0
-        if (floatAwal > 0 && totalMinta > floatAwal) {
-            val premium = minOf(
-                (totalMinta.toDouble() / floatAwal - 1.0) * 0.6,
-                1.5
-            )
+        if (floatAwal > 0 && totalMinta > 0) {
+            val rasioMinta = totalMinta.toDouble() / floatAwal
+            val premium = when {
+                rasioMinta > 1.0 -> minOf(
+                    (rasioMinta - 1.0) * 0.6, 1.5
+                )
+                rasioMinta > 0.7 -> (rasioMinta - 0.7) * 0.5
+                else -> 0.0
+            }
             if (premium > 0.0) {
                 waranHarga = waranHargaIpo +
                     (waranHargaIpo * premium).toInt()
@@ -847,7 +923,7 @@ object DataSaham {
             if (isi <= 0) break
             val nilai = hargaLot * isi
             val fee = (nilai * FEE_BOT).toLong()
-            val admin = potongAdminJual(nilai)
+            val admin = potongAdminJual(nilai, kekayaanBot(b))
             b.saldo += nilai - fee - admin
             waranPoolUang -= nilai - fee
             waranPoolLot += isi
@@ -884,7 +960,7 @@ object DataSaham {
             )
             val kotor =
                 (lotWaran * 100L * hargaAkhir * rasio).toLong()
-            val admin = potongAdminJual(kotor)
+            val admin = potongAdminJual(kotor, asetPemain())
             diterimaPemain = kotor - admin
             saldo += diterimaPemain
             waranPoolUang -= kotor
@@ -895,7 +971,7 @@ object DataSaham {
             if (b.lotWaran <= 0) continue
             val kotor =
                 (b.lotWaran * 100L * hargaAkhir * rasio).toLong()
-            val admin = potongAdminJual(kotor)
+            val admin = potongAdminJual(kotor, kekayaanBot(b))
             b.saldo += kotor - admin
             waranPoolUang -= kotor
             b.lotWaran = 0
@@ -1014,7 +1090,7 @@ object DataSaham {
             }
             if (isi <= 0) break
             val nilai = hargaLot * isi
-            val admin = potongAdminJual(nilai)
+            val admin = potongAdminJual(nilai, asetPemain())
             saldo += nilai - admin
             diterima += nilai - admin
             waranPoolUang -= nilai
@@ -1378,8 +1454,9 @@ object DataSaham {
                 }
             }
             // Penjualan paksa pun penjualan: hasil sahamnya
-            // kena biaya admin 3% ke akun StockNext.
-            hasil += nilaiSahamSita - potongAdminJual(nilaiSahamSita)
+            // kena biaya admin jual ke akun StockNext.
+            hasil += nilaiSahamSita -
+                potongAdminJual(nilaiSahamSita, asetPemain())
             saldo = hasil - minOf(hasil, sisaUtang)
             pinjamanAktif = false
             sisaUtang = 0L
@@ -1539,7 +1616,7 @@ object DataSaham {
 
     /** Bot yang mengambil keputusan penuh per langkah
      *  (bergiliran) — lihat langkahBot. */
-    private const val AKTIF_PER_LANGKAH = 45
+    private const val AKTIF_PER_LANGKAH = 60
     private const val ISTIRAHAT_JUAL = 30
 
     /** Biaya transaksi bot (broker + pajak): 0,25% per sisi,
@@ -1549,10 +1626,10 @@ object DataSaham {
     /** Peluang seorang bot bertindak pada satu saham dalam satu
      *  langkah (1,5 detik), menurut gayanya. */
     private fun peluangAksiBot(gaya: Int): Double = when (gaya) {
-        GAYA_MOMENTUM -> 0.46
-        GAYA_ACAK -> 0.42
-        GAYA_VALUE -> 0.38
-        else -> 0.32 // konservatif: paling pelan, tetap bergerak
+        GAYA_MOMENTUM -> 0.55
+        GAYA_ACAK -> 0.50
+        GAYA_VALUE -> 0.45
+        else -> 0.38 // konservatif: paling pelan, tetap bergerak
     }
 
     /** Mendorong harga sejumlah fraksi karena arus order, tetap
@@ -1701,7 +1778,7 @@ object DataSaham {
         if (bagianKeluar <= 0.0) return null
         var lotJual = (dimiliki * bagianKeluar).toInt()
         if (lotJual <= 0) lotJual = 1
-        return PesananBot(b, false, minOf(lotJual, dimiliki))
+        return PesananBot(b, false, minOf(lotJual, dimiliki, batasOrder(s)))
     }
 
     /** Giliran darurat bot yang tidak aktif langkah ini:
@@ -1904,7 +1981,7 @@ object DataSaham {
         // kas StockNext — sesudah cair, blok beli di bawah
         // berjalan dengan saldo barunya. Pemicunya sengaja
         // longgar supaya peminjam tidak langka.
-        if (skorBeli > 0.8 && skorBeli >= skorJual &&
+        if (skorBeli > 0.6 && skorBeli >= skorJual &&
             !dilarangBeli && b.utang <= 0L &&
             b.dinginPinjam <= 0 &&
             b.saldo < hargaLot * 25
@@ -1912,7 +1989,7 @@ object DataSaham {
             pinjamKeStockNext(b, hargaLot)
         }
 
-        if (skorBeli > 0.8 && skorBeli >= skorJual &&
+        if (skorBeli > 0.6 && skorBeli >= skorJual &&
             saldoBelanja(b) >= hargaLot && !dilarangBeli
         ) {
             val bagian = when (b.gaya) {
@@ -1927,11 +2004,12 @@ object DataSaham {
                 lotBeli,
                 (saldoBelanja(b) / (hargaLot * (1.0 + FEE_BOT))).toInt()
             )
+            lotBeli = minOf(lotBeli, batasOrder(s))
             if (lotBeli <= 0) return null
             return PesananBot(b, true, lotBeli)
         }
 
-        if (skorJual > 0.8 && dimiliki > 0) {
+        if (skorJual > 0.6 && dimiliki > 0) {
             val bagianJual = when (b.gaya) {
                 GAYA_MOMENTUM -> 0.7
                 GAYA_VALUE -> 0.6
@@ -1940,7 +2018,7 @@ object DataSaham {
             }
             var lotJual = (dimiliki * bagianJual).toInt()
             if (lotJual <= 0) lotJual = 1
-            lotJual = minOf(lotJual, dimiliki)
+            lotJual = minOf(lotJual, dimiliki, batasOrder(s))
             return PesananBot(b, false, lotJual)
         }
         return null
@@ -1956,6 +2034,19 @@ object DataSaham {
      *  float awal: BBCA 100 (lantai), BUMI 2.400, SPCX 100 (lantai) — pembagi dilonggarkan 150 -> 250 supaya saham biasa lebih hidup.
      *  Saham berfloat besar memang harus lebih berat
      *  digoyang — di pasar sungguhan pun begitu. */
+    /** Batas lot SATU order bot pada satu saham dalam
+     *  satu langkah: empat kali kedalaman pasarnya
+     *  (BBCA/SPCX ±400 lot, BUMI ±9.600 lot). Bot boleh
+     *  masuk/keluar sebesar apa pun — tapi BERTAHAP
+     *  lintas langkah, bukan sekali tuang: satu order
+     *  raksasa dalam satu langkah menumpuk tekanan
+     *  harga jauh melewati wajar dan mencetak harga
+     *  aneh, walau eksekusi kolamnya sudah dipotong
+     *  per 100 lot. Sisa posisinya menyusul di
+     *  langkah-langkah berikutnya lewat niat yang sama. */
+    private fun batasOrder(s: SahamState): Int =
+        (kedalaman(s) * 4).toInt().coerceAtLeast(50)
+
     private fun kedalaman(s: SahamState): Double =
         maxOf(100.0, poolAwalLot(s) / 250.0)
 
@@ -2004,7 +2095,7 @@ object DataSaham {
             val feeB = (nilai * FEE_BOT).toLong()
             val feeJ = (nilai * FEE_BOT).toLong()
             ordB.bot.saldo -= nilai + feeB
-            val adminJ = potongAdminJual(nilai)
+            val adminJ = potongAdminJual(nilai, kekayaanBot(ordJ.bot))
             ordJ.bot.saldo += nilai - feeJ - adminJ
             s.poolUang += feeB + feeJ
             catatBeliBot(ordB.bot, idx, s, pindah)
@@ -2052,7 +2143,7 @@ object DataSaham {
                 if (isi <= 0) break
                 val nilai = hargaKini * isi
                 val fee = (nilai * FEE_BOT).toLong()
-                val admin = potongAdminJual(nilai)
+                val admin = potongAdminJual(nilai, kekayaanBot(ord.bot))
                 ord.bot.saldo += nilai - fee - admin
                 s.poolUang -= nilai - fee
                 s.poolLot += isi
@@ -2291,6 +2382,42 @@ object DataSaham {
      *  sama lain (uang berputar antar peserta), dan di akhir
      *  langkah bot yang habis digantikan pendatang baru. */
     fun langkahBot(langkah: Int = 1): Boolean {
+        // --- Jam tutup: sesi 12 jam, istirahat 1 jam ---
+        if (pasarTutup) {
+            sisaTutup -= langkah
+            if (sisaTutup > 0) {
+                // Seluruh saham beristirahat: tanpa niat,
+                // tanpa pencocokan, harga membeku; jam
+                // pinjaman & kebangkitan ikut berhenti.
+                // Hanya waran yang tetap berjalan.
+                return langkahWaran(langkah)
+            }
+            // Istirahat selesai: buka lagi dengan patokan
+            // dihitung ulang dari harga terakhir tiap saham.
+            pasarTutup = false
+            sisaTutup = 0
+            langkahSesi = 0
+            for (s in semua) gulungHari(s)
+            arusTerakhir.fill(0)
+            tambahKabar(
+                "🔔 Pasar dibuka kembali sesudah jam tutup — " +
+                    "patokan ARA/ARB dihitung ulang dari harga " +
+                    "terakhir tiap saham."
+            )
+        } else {
+            langkahSesi += langkah
+            if (langkahSesi >= LANGKAH_SESI) {
+                pasarTutup = true
+                sisaTutup = LANGKAH_TUTUP
+                tambahKabar(
+                    "🔕 Jam tutup: seluruh saham beristirahat " +
+                        "1 jam. Patokan ARA/ARB akan dihitung " +
+                        "ulang dari harga terakhir saat pasar " +
+                        "dibuka lagi."
+                )
+                return langkahWaran(langkah)
+            }
+        }
         // Kekayaan pemimpin pasar saat ini (bisa pengguna sendiri):
         // patokan mental para bot untuk mengejar atau mengamankan.
         var kayaPemimpin = saldo + totalNilaiSaham() - sisaUtang
@@ -2434,6 +2561,9 @@ object DataSaham {
         totalBungaStockNext = p.getLong("totalBungaStockNext", 0L)
         catatanPinjaman = p.getString("catatanPinjaman", "") ?: ""
         waranFase = p.getInt("waranFase", FASE_PRAPESAN)
+        pasarTutup = p.getBoolean("pasarTutup", false)
+        sisaTutup = p.getInt("sisaTutup", 0)
+        langkahSesi = p.getInt("langkahSesi", 0)
         waranNama = p.getString("waranNama", "") ?: ""
         waranKode = p.getString("waranKode", "") ?: ""
         waranHarga = p.getInt("waranHarga", 0)
@@ -2596,6 +2726,9 @@ object DataSaham {
         e.putLong("totalBungaStockNext", totalBungaStockNext)
         e.putString("catatanPinjaman", catatanPinjaman)
         e.putInt("waranFase", waranFase)
+        e.putBoolean("pasarTutup", pasarTutup)
+        e.putInt("sisaTutup", sisaTutup)
+        e.putInt("langkahSesi", langkahSesi)
         e.putString("waranNama", waranNama)
         e.putString("waranKode", waranKode)
         e.putInt("waranHarga", waranHarga)
@@ -2902,6 +3035,9 @@ object DataSaham {
         totalRugiGugur = 0L
         antrianBangkit = ""
         dinginBangkit = 0
+        pasarTutup = false
+        sisaTutup = 0
+        langkahSesi = 0
         totalBangkit = 0
         saldoStockNext = 0L
         totalBungaStockNext = 0L

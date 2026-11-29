@@ -31,6 +31,7 @@ class AsetActivity : AppCompatActivity() {
 
     private lateinit var tvTotalAset: TextView
     private lateinit var tvSaldoAset: TextView
+    private lateinit var tvStatusPasar: TextView
     private lateinit var tvNilaiSaham: TextView
     private lateinit var tvPlBerjalan: TextView
     private lateinit var tvPlHidup: TextView
@@ -93,6 +94,10 @@ class AsetActivity : AppCompatActivity() {
 
     /** Jalur berita menu: berita aktif terkuat dari kedua saham. */
     private fun perbaruiBeritaPasar() {
+        tvStatusPasar.text = DataSaham.teksStatusPasar()
+        tvStatusPasar.setTextColor(
+            if (DataSaham.pasarTutup) merah else hijau
+        )
         val aktif = DataSaham.semua.firstOrNull {
             it.sisaBerita > 0 && it.berita.isNotEmpty()
         }
@@ -127,6 +132,7 @@ class AsetActivity : AppCompatActivity() {
         tvPlBerjalan = findViewById(R.id.tvPlBerjalan)
         tvPlHidup = findViewById(R.id.tvPlHidup)
         tvBeritaPasar = findViewById(R.id.tvBeritaPasar)
+        tvStatusPasar = findViewById(R.id.tvStatusPasar)
         tvStatusPinjaman = findViewById(R.id.tvStatusPinjaman)
         btnPinjam = findViewById(R.id.btnPinjam)
         btnBayarAngsuran = findViewById(R.id.btnBayarAngsuran)

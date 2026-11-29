@@ -27,6 +27,16 @@
             android:textSize="20sp"
             android:textStyle="bold" />
 
+        <!-- Status sesi pasar (jam tutup) -->
+        <TextView
+            android:id="@+id/tvStatusPasar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="🟢 Pasar buka"
+            android:textColor="#8A94A6"
+            android:textSize="13sp" />
+
         <!-- Total aset -->
         <LinearLayout
             android:layout_width="match_parent"

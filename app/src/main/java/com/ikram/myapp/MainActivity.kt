@@ -347,6 +347,16 @@ class MainActivity : AppCompatActivity() {
     // ===== Jual beli =====
 
     private fun beli() {
+        if (DataSaham.pasarTutup) {
+            Toast.makeText(
+                this,
+                "🔕 Pasar sedang jam tutup — seluruh saham " +
+                    "beristirahat. Order bisa dilakukan lagi " +
+                    "saat pasar dibuka.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         if (jumlahLot <= 0) {
             Toast.makeText(
                 this,
@@ -404,6 +414,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun jual() {
+        if (DataSaham.pasarTutup) {
+            Toast.makeText(
+                this,
+                "🔕 Pasar sedang jam tutup — seluruh saham " +
+                    "beristirahat. Order bisa dilakukan lagi " +
+                    "saat pasar dibuka.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         if (jumlahLot <= 0) {
             Toast.makeText(
                 this,
@@ -446,9 +466,13 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
         val hasil = hargaLotJual * lotIsi
-        // Biaya admin penjualan 3% dari hasil kotor masuk ke
-        // akun resmi StockNext; pemain menerima bersihnya.
-        val diterima = hasil - DataSaham.potongAdminJual(hasil)
+        // Biaya admin penjualan dari hasil kotor masuk ke
+        // akun resmi StockNext (3%, atau 1% bila total aset
+        // pemain di atas Rp 1 miliar); pemain menerima
+        // bersihnya.
+        val diterima = hasil - DataSaham.potongAdminJual(
+            hasil, DataSaham.asetPemain()
+        )
         prosesOrder {
             // Untung/rugi penjualan ini terkunci sebagai realized.
             DataSaham.realizedPl +=
