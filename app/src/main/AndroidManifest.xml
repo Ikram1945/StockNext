@@ -27,6 +27,10 @@
     <activity
     android:name=".PeringkatActivity"
     android:exported="false" />
+
+    <activity
+    android:name=".GugurActivity"
+    android:exported="false" />
     
 
     

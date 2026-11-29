@@ -138,6 +138,9 @@ class AsetActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btnPeringkat).setOnClickListener {
             startActivity(Intent(this, PeringkatActivity::class.java))
         }
+        findViewById<MaterialButton>(R.id.btnGugur).setOnClickListener {
+            startActivity(Intent(this, GugurActivity::class.java))
+        }
         btnBayarAngsuran.setOnClickListener {
             val hasil = DataSaham.bayarAngsuranManual(this)
             Toast.makeText(this, hasil, Toast.LENGTH_LONG).show()

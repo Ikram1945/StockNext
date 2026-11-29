@@ -392,5 +392,16 @@
             android:text="🏆 Peringkat Kekayaan"
             android:textColor="#2A2000" />
 
+        <!-- Riwayat bot gugur -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnGugur"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:text="💀 Riwayat Bot Gugur"
+            android:textColor="#EA3943"
+            app:strokeColor="#EA3943" />
+
     </LinearLayout>
 </ScrollView>

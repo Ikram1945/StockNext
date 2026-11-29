@@ -167,6 +167,54 @@ object DataSaham {
      *  Ditampilkan sebagai pita aktivitas di halaman saham. */
     var aktivitasPasar: String = ""
 
+    /** Riwayat bot GUGUR (bangkrut): entri dipisah ";",
+     *  kolom dipisah "|": NAMA|GAYA|MODAL|SISA|RUGI|WAKTU-MS.
+     *  Terbaru di depan, maks 100 entri tersimpan. */
+    var riwayatGugur: String = ""
+
+    /** Total bot gugur sepanjang masa (tidak ikut terpotong
+     *  batas entri di atas). */
+    var totalGugur: Int = 0
+
+    /** Total seluruh kerugian semua bot yang pernah gugur. */
+    var totalRugiGugur: Long = 0L
+
+    /** Satu catatan bot gugur untuk ditampilkan. */
+    data class CatatanGugur(
+        val nama: String, val gaya: Int, val modalAwal: Long,
+        val sisa: Long, val rugi: Long, val waktu: Long
+    )
+
+    /** Daftar catatan gugur, terbaru di depan. */
+    fun daftarGugur(): List<CatatanGugur> {
+        if (riwayatGugur.isEmpty()) return emptyList()
+        return riwayatGugur.split(";").mapNotNull { entri ->
+            val k = entri.split("|")
+            if (k.size < 6) null else CatatanGugur(
+                k[0], k[1].toIntOrNull() ?: 3,
+                k[2].toLongOrNull() ?: 0L,
+                k[3].toLongOrNull() ?: 0L,
+                k[4].toLongOrNull() ?: 0L,
+                k[5].toLongOrNull() ?: 0L
+            )
+        }
+    }
+
+    /** Mencatat satu bot yang gugur beserta total
+     *  kerugiannya (modal awal dikurangi sisa kekayaannya). */
+    private fun catatGugur(b: BotState, sisaKekayaan: Long) {
+        val rugi = b.saldoAwal - sisaKekayaan
+        val entri = "${b.nama}|${b.gaya}|${b.saldoAwal}|" +
+            "$sisaKekayaan|$rugi|${System.currentTimeMillis()}"
+        val daftar = if (riwayatGugur.isEmpty()) mutableListOf()
+        else riwayatGugur.split(";").toMutableList()
+        daftar.add(0, entri)
+        while (daftar.size > 100) daftar.removeAt(daftar.size - 1)
+        riwayatGugur = daftar.joinToString(";")
+        totalGugur++
+        totalRugiGugur += rugi
+    }
+
     /** Kabar pasar terakhir tentang bot (bangkrut / pendatang
      *  baru), ditampilkan sekali oleh menu aset lewat
      *  ambilKabarBot(). */
@@ -1059,7 +1107,8 @@ object DataSaham {
         var ada = false
         for (b in bots) {
             val ambang = maxOf(7_500_000L, b.saldoAwal / 20)
-            if (kekayaanBot(b) >= ambang) continue
+            val kekayaanAkhir = kekayaanBot(b)
+            if (kekayaanAkhir >= ambang) continue
             for ((idx, s) in semua.withIndex()) {
                 if (b.lot[idx] > 0) {
                     s.poolLot += b.lot[idx]
@@ -1079,6 +1128,9 @@ object DataSaham {
                 semua[0].poolUang += sisa - sisa / 2
                 semua[1].poolUang += sisa / 2
             }
+            // Abadikan kegugurannya di riwayat SEBELUM identitas
+            // bot ini digantikan pendatang baru.
+            catatGugur(b, kekayaanAkhir)
             val namaLama = b.nama
             val terpakai = bots.map { it.nama }.toSet()
             var namaBaru = NAMA_CADANGAN.firstOrNull { it !in terpakai }
@@ -1237,6 +1289,9 @@ object DataSaham {
         laporanPulang = p.getString("laporanPulang", "") ?: ""
         aktivitasPasar = p.getString("aktivitas", "") ?: ""
         kabarBot = p.getString("kabarBot", "") ?: ""
+        riwayatGugur = p.getString("gugur", "") ?: ""
+        totalGugur = p.getInt("totalGugur", 0)
+        totalRugiGugur = p.getLong("totalRugiGugur", 0L)
 
         val hariIni = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val tersimpan = p.getString("tanggal", hariIni) ?: hariIni
@@ -1309,6 +1364,9 @@ object DataSaham {
         e.putLong("terakhirAktif", terakhirAktif)
         e.putString("laporanPulang", laporanPulang)
         e.putString("aktivitas", aktivitasPasar)
+        e.putString("gugur", riwayatGugur)
+        e.putInt("totalGugur", totalGugur)
+        e.putLong("totalRugiGugur", totalRugiGugur)
         e.putString("kabarBot", kabarBot)
         for (s in semua) {
             val k = s.kode + "_"
@@ -1566,6 +1624,9 @@ object DataSaham {
         laporanPulang = ""
         aktivitasPasar = ""
         kabarBot = ""
+        riwayatGugur = ""
+        totalGugur = 0
+        totalRugiGugur = 0L
         simpan(c)
     }
 }
