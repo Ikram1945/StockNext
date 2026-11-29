@@ -296,25 +296,17 @@ object DataSaham {
     /** Langkah antar angsuran pinjaman bot. */
     private const val TEMPO_CICILAN_BOT = 40
 
-    /** Limit pinjaman bot menurut modal awalnya — meniru
-     *  jenjang limit pinjaman pemain. */
-    private fun limitKreditBot(b: BotState): Long = when {
-        b.saldoAwal >= 400_000_000L -> 200_000_000L
-        b.saldoAwal >= 200_000_000L -> 100_000_000L
-        b.saldoAwal >= 100_000_000L -> 50_000_000L
-        b.saldoAwal >= 50_000_000L -> 25_000_000L
-        else -> 10_000_000L
-    }
-
     /** Bunga flat per angsuran menurut modal awal bot —
      *  bot besar lebih dipercaya, bunganya lebih murah,
-     *  meniru jenjang bunga pinjaman pemain. */
+     *  meniru jenjang bunga pinjaman pemain. Batas atasnya
+     *  5% per angsuran (aturan pengguna): bunga tidak
+     *  boleh menekan peminjam sampai mati. */
     private fun bungaKreditBot(b: BotState): Double = when {
         b.saldoAwal >= 400_000_000L -> 0.02
         b.saldoAwal >= 200_000_000L -> 0.03
         b.saldoAwal >= 100_000_000L -> 0.04
         b.saldoAwal >= 50_000_000L -> 0.05
-        else -> 0.06
+        else -> 0.05
     }
 
     /** Mencairkan pinjaman dari kas StockNext ke bot yang
@@ -323,35 +315,30 @@ object DataSaham {
      *  seperti pinjaman pemain. Kas StockNext berkurang
      *  sebesar pokok yang cair — perpindahan murni. */
     private fun pinjamKeStockNext(b: BotState, hargaLot: Long) {
-        val limit = limitKreditBot(b)
-        if (limit <= 0L || saldoStockNext <= 0L) return
-        // Target: cukup untuk ±20 lot saham ini atau
-        // seperempat modal awalnya, yang lebih besar —
-        // tapi TIDAK PERNAH lebih dari sepertiga modal
-        // awal: pinjaman yang pokoknya saja sudah
-        // menghancurkan peminjam bukan kelonggaran,
-        // melainkan vonis mati berjeda.
-        val target = minOf(
-            limit, maxOf(hargaLot * 20, b.saldoAwal / 4),
-            b.saldoAwal / 3
-        )
+        if (saldoStockNext <= 0L) return
+        // Pokok (aturan pengguna): ada LIMIT beberapa
+        // ratus juta — Rp 300jt — dan tidak pernah lebih
+        // dari separuh modal awal peminjam, supaya bot
+        // bertahan hidup: bot untung dari modalnya,
+        // StockNext untung dari bunganya, tidak ada yang
+        // dikubur. Kas StockNext tetap rem praktisnya:
+        // kas kurang dari sasaran, cairnya seada kas.
+        val target = minOf(b.saldoAwal / 3, 300_000_000L)
         val cair = minOf(target, saldoStockNext)
         if (cair < hargaLot * 2) return // terlalu kecil
-        // Tenor menurut besar pinjaman terhadap limitnya:
-        // pinjaman besar boleh mencicil lebih lama — 6,
-        // 12, sampai 24 angsuran — tapi bunga per
-        // angsurannya dinaikkan menurut panjang tenor,
-        // jadi total bunga tenor panjang jauh lebih tinggi.
+        // Tenor PANJANG supaya angsuran MURAH: 12 / 24 /
+        // 36 kali menurut besar pinjaman terhadap modal
+        // awal. Bunganya tetap jenjang modal (maks 5%
+        // per angsuran) TANPA pengali tenor — tenor
+        // panjang tidak lagi dihukum bunga lebih mahal;
+        // bayaran per angsuran menyusut karena pokoknya
+        // dihampar lebih lama.
         val tenor = when {
-            cair <= limit / 3 -> 6
-            cair <= limit * 2 / 3 -> 12
-            else -> 24
+            cair <= b.saldoAwal / 6 -> 12
+            cair <= b.saldoAwal / 3 -> 24
+            else -> 36
         }
-        val bunga = bungaKreditBot(b) * when (tenor) {
-            6 -> 1.0
-            12 -> 1.15
-            else -> 1.3
-        }
+        val bunga = bungaKreditBot(b)
         saldoStockNext -= cair
         b.saldo += cair
         val total = (cair * (1.0 + bunga * tenor)).toLong()
@@ -436,7 +423,7 @@ object DataSaham {
                     b.utangPokok = 0L
                     b.angsuranBot = 0L
                     b.sisaTenorBot = 0
-                    b.dinginPinjam = 200
+                    b.dinginPinjam = 300
                     catatPinjaman(b.nama, "LUNAS", bayar)
                 }
             } else {
@@ -491,7 +478,7 @@ object DataSaham {
         b.angsuranBot = 0L
         b.sisaTenorBot = 0
         b.gagalBot = 0
-        b.dinginPinjam = 200
+        b.dinginPinjam = 300
         catatPinjaman(b.nama, "LIKUIDASI", terbayar)
         tambahKabar(
             "⚖️ ${b.nama} gagal membayar cicilan StockNext " +
@@ -1834,8 +1821,7 @@ object DataSaham {
         if (skorBeli > 1.0 && skorBeli >= skorJual &&
             !dilarangBeli && b.utang <= 0L &&
             b.dinginPinjam <= 0 &&
-            b.saldo < hargaLot * 25 &&
-            b.saldo * 5 < kekayaanBot(b)
+            b.saldo < hargaLot * 25
         ) {
             pinjamKeStockNext(b, hargaLot)
         }
