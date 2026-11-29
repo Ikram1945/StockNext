@@ -1,12 +1,15 @@
 package com.ikram.myapp
 
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.LinearLayout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -23,10 +26,18 @@ import kotlin.math.abs
  * Pasar tetap hidup di halaman ini juga: mesin harga, bot, dan
  * jam pinjaman berjalan seperti di halaman lain, dan papan
  * digambar ulang tiap langkah supaya peringkat bergerak langsung.
+ *
+ * ANTI-BERAT: seluruh papan dirender sebagai SATU teks
+ * berformat (Spannable) di dalam SATU TextView. Cara lama —
+ * membangun 101 baris berisi masing-masing 6 TextView dari
+ * kode, lalu membangunnya ulang setiap 1,5 detik — membuat
+ * halaman ini tersendat. Satu TextView digambar ulang dengan
+ * mudah walau pesertanya seratus; warna dan penebalan diatur
+ * lewat span, tanpa library tambahan.
  */
 class PeringkatActivity : AppCompatActivity() {
 
-    private lateinit var wadah: LinearLayout
+    private lateinit var tvPapan: TextView
     private lateinit var tvPosisiSaya: TextView
 
     private val handler = Handler(Looper.getMainLooper())
@@ -37,6 +48,7 @@ class PeringkatActivity : AppCompatActivity() {
     private val abu = Color.parseColor("#8A94A6")
     private val netral = Color.parseColor("#C7CEDA")
     private val emas = Color.parseColor("#E8C33D")
+    private val putih = Color.parseColor("#FFFFFF")
 
     /** Mesin pasar selama papan peringkat tampil. */
     private val mesinHarga = object : Runnable {
@@ -64,7 +76,7 @@ class PeringkatActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_peringkat)
 
-        wadah = findViewById(R.id.wadahPeringkat)
+        tvPapan = findViewById(R.id.tvPapan)
         tvPosisiSaya = findViewById(R.id.tvPosisiSaya)
         findViewById<TextView>(R.id.btnKembaliPeringkat).setOnClickListener {
             finish()
@@ -88,9 +100,6 @@ class PeringkatActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    private fun dp(v: Int): Int =
-        (v * resources.displayMetrics.density).toInt()
-
     private fun tampilkan() {
         val daftar = DataSaham.peringkat()
         val posisiku = daftar.indexOfFirst { it.pemain }
@@ -100,95 +109,88 @@ class PeringkatActivity : AppCompatActivity() {
                 "${daftar.size} peserta • Kekayaan bersih " +
                 teksRp(saya.kekayaan)
         }
-
-        wadah.removeAllViews()
-        for ((i, p) in daftar.withIndex()) {
-            wadah.addView(buatBaris(i, p))
-        }
+        tvPapan.text = susunPapan(daftar)
     }
 
-    /** Satu baris peringkat, dibangun dari kode: medali untuk
-     *  tiga teratas, nama + keterangan, rincian tunai/saham/P-L,
-     *  dan kekayaan bersih di kanan. Baris pengguna disorot. */
-    private fun buatBaris(i: Int, p: DataSaham.PesertaPeringkat): LinearLayout {
-        val baris = LinearLayout(this)
-        baris.orientation = LinearLayout.HORIZONTAL
-        baris.gravity = Gravity.CENTER_VERTICAL
-        baris.setPadding(dp(12), dp(10), dp(12), dp(10))
-        baris.setBackgroundColor(
-            Color.parseColor(if (p.pemain) "#0E2E22" else "#12234A")
-        )
-        val lpBaris = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        if (i > 0) lpBaris.topMargin = dp(8)
-        baris.layoutParams = lpBaris
+    /** Menyusun papan sebagai satu teks berformat: tiap
+     *  peserta tiga baris — peringkat + nama (tebal), kekayaan
+     *  + keterangan, lalu rincian tunai/saham dan untung/rugi
+     *  berjalan berwarna (lebih kecil). Baris pengguna diberi
+     *  bintang dan nama keemasan. */
+    private fun susunPapan(
+        daftar: List<DataSaham.PesertaPeringkat>
+    ): SpannableStringBuilder {
+        val sb = SpannableStringBuilder()
+        for ((i, p) in daftar.withIndex()) {
+            if (i > 0) sb.append("\n\n")
 
-        val tvPeringkat = TextView(this)
-        tvPeringkat.text = when (i) {
-            0 -> "🥇"
-            1 -> "🥈"
-            2 -> "🥉"
-            else -> "#${i + 1}"
-        }
-        tvPeringkat.setTextColor(if (i < 3) emas else abu)
-        tvPeringkat.textSize = if (i < 3) 20f else 15f
-        tvPeringkat.setTypeface(tvPeringkat.typeface, android.graphics.Typeface.BOLD)
-        tvPeringkat.layoutParams = LinearLayout.LayoutParams(
-            dp(44), ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        baris.addView(tvPeringkat)
-
-        val tengah = LinearLayout(this)
-        tengah.orientation = LinearLayout.VERTICAL
-        tengah.layoutParams = LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-        )
-
-        val tvNama = TextView(this)
-        tvNama.text = if (p.pemain) "⭐ ${p.nama}" else p.nama
-        tvNama.setTextColor(Color.parseColor("#FFFFFF"))
-        tvNama.textSize = 15f
-        tvNama.setTypeface(tvNama.typeface, android.graphics.Typeface.BOLD)
-        tengah.addView(tvNama)
-
-        val tvKet = TextView(this)
-        tvKet.text = p.keterangan
-        tvKet.setTextColor(abu)
-        tvKet.textSize = 11f
-        tengah.addView(tvKet)
-
-        val tvRincian = TextView(this)
-        tvRincian.text = "Tunai ${teksRp(p.tunai)} • Saham " +
-            teksRp(p.nilaiSaham)
-        tvRincian.setTextColor(netral)
-        tvRincian.textSize = 11f
-        tengah.addView(tvRincian)
-
-        val tvPl = TextView(this)
-        tvPl.text = "Untung/rugi berjalan: " + teksPl(p.plBerjalan)
-        tvPl.setTextColor(
-            when {
-                p.plBerjalan > 0 -> hijau
-                p.plBerjalan < 0 -> merah
-                else -> abu
+            // Baris 1: medali/peringkat + nama, tebal.
+            val medali = when (i) {
+                0 -> "🥇"
+                1 -> "🥈"
+                2 -> "🥉"
+                else -> "#${i + 1}"
             }
-        )
-        tvPl.textSize = 11f
-        tengah.addView(tvPl)
+            val awal1 = sb.length
+            sb.append("$medali ${if (p.pemain) "⭐ " else ""}${p.nama}")
+            sb.setSpan(
+                StyleSpan(Typeface.BOLD), awal1, sb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            sb.setSpan(
+                ForegroundColorSpan(if (p.pemain) emas else putih),
+                awal1, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
 
-        baris.addView(tengah)
+            // Baris 2: kekayaan (tebal) + keterangan gaya.
+            sb.append("\n")
+            val awal2 = sb.length
+            val teksKaya = teksRp(p.kekayaan)
+            sb.append("$teksKaya  •  ${p.keterangan}")
+            sb.setSpan(
+                StyleSpan(Typeface.BOLD), awal2, awal2 + teksKaya.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            sb.setSpan(
+                ForegroundColorSpan(abu), awal2 + teksKaya.length,
+                sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
 
-        val tvKaya = TextView(this)
-        tvKaya.text = teksRp(p.kekayaan)
-        tvKaya.setTextColor(Color.parseColor("#FFFFFF"))
-        tvKaya.textSize = 14f
-        tvKaya.setTypeface(tvKaya.typeface, android.graphics.Typeface.BOLD)
-        tvKaya.gravity = Gravity.END
-        baris.addView(tvKaya)
+            // Baris 3: rincian tunai/saham, kecil keabuan.
+            sb.append("\n")
+            val awal3 = sb.length
+            sb.append(
+                "Tunai ${teksRp(p.tunai)} • Saham ${teksRp(p.nilaiSaham)}"
+            )
+            sb.setSpan(
+                RelativeSizeSpan(0.82f), awal3, sb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            sb.setSpan(
+                ForegroundColorSpan(netral), awal3, sb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
 
-        return baris
+            // Baris 4: untung/rugi berjalan, kecil berwarna.
+            sb.append("\n")
+            val awal4 = sb.length
+            sb.append("Untung/rugi berjalan: ${teksPl(p.plBerjalan)}")
+            sb.setSpan(
+                RelativeSizeSpan(0.82f), awal4, sb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            sb.setSpan(
+                ForegroundColorSpan(
+                    when {
+                        p.plBerjalan > 0 -> hijau
+                        p.plBerjalan < 0 -> merah
+                        else -> abu
+                    }
+                ),
+                awal4, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        return sb
     }
 
     private fun teksRp(v: Long): String = "Rp " + formatAngka.format(v)

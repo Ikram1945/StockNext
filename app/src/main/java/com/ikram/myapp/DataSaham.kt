@@ -562,12 +562,16 @@ object DataSaham {
     }
 
     /** Mendorong harga sejumlah fraksi karena arus order, tetap
-     *  di dalam pita ARA/ARB hari berjalan. True bila bergerak. */
+     *  di dalam pita hari berjalan: ARA +999% dan ARB -80% dari
+     *  harga penutupan kemarin (pita sangat lebar atas permintaan
+     *  pengguna — harga praktis bebas bergerak mengikuti arus
+     *  order, hanya kehancuran total yang dibatasi). True bila
+     *  bergerak. */
     private fun dorongHarga(s: SahamState, fraksiLangkah: Int): Boolean {
         val lama = s.harga
         var baru = s.harga + fraksiLangkah * fraksi(s.harga)
-        val batasBawah = s.prevClose * 80 / 100
-        val batasAtas = s.prevClose * 120 / 100
+        val batasBawah = s.prevClose * 20 / 100
+        val batasAtas = s.prevClose * 1099 / 100
         baru = baru.coerceIn(batasBawah, batasAtas)
         val f = fraksi(baru)
         baru = (baru / f) * f
@@ -864,8 +868,8 @@ object DataSaham {
         val dilarangBeli =
             (b.gaya == GAYA_VALUE && s.momentum < -3.5) ||
             (b.gaya == GAYA_MOMENTUM && s.momentum < 0.3)
-        if (perubahan >= 19.0) skorBeli -= 3.0
-        if (perubahan <= -19.0) skorJual -= 3.0
+        if (perubahan >= 990.0) skorBeli -= 3.0
+        if (perubahan <= -79.0) skorJual -= 3.0
         if (skorBeli > 1.0 && skorBeli >= skorJual &&
             b.saldo >= hargaLot && !dilarangBeli
         ) {
@@ -1354,7 +1358,7 @@ object DataSaham {
     //   setara tanpa membuat HP menghitung jutaan langkah.
     // - Setiap pergantian TANGGAL kalender di tengah simulasi,
     //   hari digulung: prevClose jadi harga terakhir hari itu,
-    //   jadi batas ARA/ARB +/-20% berlaku per hari seperti bursa
+    //   jadi batas ARA +999% / ARB -80% berlaku per hari
     //   sungguhan, dan kenaikan/penurunan bisa menumpuk hari ke hari.
     // - Ketiadaan dibatasi 30 hari; jam HP yang dimundurkan
     //   diabaikan (selisih negatif = tidak ada simulasi).

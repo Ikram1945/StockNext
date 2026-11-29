@@ -66,11 +66,15 @@
         android:layout_marginTop="12dp"
         android:layout_weight="1">
 
-        <LinearLayout
-            android:id="@+id/wadahPeringkat"
+        <TextView
+            android:id="@+id/tvPapan"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
+            android:background="#12234A"
+            android:lineSpacingMultiplier="1.15"
+            android:padding="12dp"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
     </ScrollView>
 
 </LinearLayout>
