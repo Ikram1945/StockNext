@@ -558,6 +558,13 @@ object DataSaham {
      *  Dibayar saat pengisian (dibuka perdagangan). */
     private val praPesanBot = mutableMapOf<Int, Int>()
 
+    /** Bot yang pra-pesannya terpangkas alokasi: mereka
+     *  mengejar kekurangan itu di awal perdagangan,
+     *  seperti kerumunan IPO yang tidak kebagian jatah —
+     *  salah satu bahan bakar lonjakan harga pembuka.
+     *  Hanya hidup selama babak berjalan (tak disimpan). */
+    private val waranKejar = mutableSetOf<Int>()
+
     private val NAMA_WARAN_AWAL = listOf(
         "Nusa", "Cakra", "Bima", "Satria", "Wira", "Mega",
         "Arka", "Tara", "Gala", "Raya", "Daya", "Kala"
@@ -591,13 +598,17 @@ object DataSaham {
         waranPraLot = 0
         waranPraBayar = 0L
         praPesanBot.clear()
+        waranKejar.clear()
         for ((i, b) in bots.withIndex()) {
             if (!aktifBot(b)) continue
-            if (Random.nextFloat() >= 0.35f) continue
+            if (Random.nextFloat() >= 0.55f) continue
             // Waran itu lauk spekulasi, bukan makanan pokok:
             // pesanan dibatasi maksimal 10% kekayaan bot.
+            // Partisipasinya sengaja ramai & ukurannya
+            // digedein supaya pra-pesan kerap MEMBLUDAK
+            // melewati float — syarat lonjakan IPO.
             val anggaran = minOf(
-                (b.saldo * Random.nextDouble(0.01, 0.04)).toLong(),
+                (b.saldo * Random.nextDouble(0.02, 0.06)).toLong(),
                 (kekayaanBot(b) * 0.10).toLong()
             )
             val lot =
@@ -615,6 +626,7 @@ object DataSaham {
     /** Membuka perdagangan: pra-pesan diisi dari float,
      *  proporsional bila total permintaan melebihinya. */
     private fun bukaPerdaganganWaran() {
+        val floatAwal = waranPoolLot
         val totalMinta = waranPraLot + praPesanBot.values.sum()
         val rasio = if (totalMinta > waranPoolLot && totalMinta > 0)
             waranPoolLot.toDouble() / totalMinta else 1.0
@@ -628,10 +640,14 @@ object DataSaham {
                 rataWaran = waranHargaIpo.toDouble()
                 waranPoolLot -= isi
                 waranPoolUang += biayaIsi
+                catatAktivitas(
+                    "Kamu", "BELI", waranKode, isi, waranHargaIpo
+                )
             }
             waranPraLot = 0
             waranPraBayar = 0L
         }
+        waranKejar.clear()
         for ((i, lotMinta) in praPesanBot) {
             val b = bots[i]
             if (!aktifBot(b)) continue
@@ -639,6 +655,7 @@ object DataSaham {
             val mampu = (b.saldo /
                 (waranHargaIpo * 100L * (1.0 + FEE_BOT))).toInt()
             isi = minOf(isi, mampu, waranPoolLot)
+            if (isi < lotMinta) waranKejar.add(i)
             if (isi <= 0) continue
             val nilai = isi * 100L * waranHargaIpo
             val fee = (nilai * FEE_BOT).toLong()
@@ -650,13 +667,46 @@ object DataSaham {
             waranPoolLot -= isi
         }
         praPesanBot.clear()
+        // LONJAKAN IPO: bila pra-pesan membludak melewati
+        // float, pasar membuka DI ATAS harga IPO — makin
+        // besar kelebihannya makin tinggi lompatnya
+        // (tutup +150%). Pengisi tetap membayar harga IPO;
+        // keuntungan kertas itu hadiah antrean mereka,
+        // persis IPO sungguhan yang oversubscribed.
+        var persenNaik = 0.0
+        if (floatAwal > 0 && totalMinta > floatAwal) {
+            val premium = minOf(
+                (totalMinta.toDouble() / floatAwal - 1.0) * 0.6,
+                1.5
+            )
+            if (premium > 0.0) {
+                waranHarga = waranHargaIpo +
+                    (waranHargaIpo * premium).toInt()
+                val f = fraksi(waranHarga)
+                if (f > 1) waranHarga -= waranHarga % f
+                if (waranHarga <= waranHargaIpo) {
+                    waranHarga = waranHargaIpo + f
+                }
+                persenNaik =
+                    (waranHarga - waranHargaIpo) * 100.0 /
+                        waranHargaIpo
+                waranHistori.clear()
+                waranHistori.add(waranHargaIpo)
+                waranHistori.add(waranHarga)
+            }
+        }
         waranFase = FASE_DAGANG
         waranSisaLangkah = LANGKAH_DAGANG
         tambahKabar(
             "🔔 Waran $waranKode resmi diperdagangkan di " +
-                "${rp(waranHarga.toLong())}! Berakhir dalam " +
-                "10 menit — sesudah itu semua kepemilikan " +
-                "diselesaikan tunai pada harga terakhir."
+                "${rp(waranHarga.toLong())}!" +
+                (if (persenNaik > 0.0)
+                    " Pra-pesan membludak — dibuka melonjak " +
+                        "+${persenNaik.toInt()}% dari harga IPO!"
+                else "") +
+                " Berakhir dalam 10 menit — sesudah itu " +
+                "semua kepemilikan diselesaikan tunai pada " +
+                "harga terakhir."
         )
     }
 
@@ -687,23 +737,32 @@ object DataSaham {
         val calon = bots.indices
             .filter { aktifBot(bots[it]) }
             .shuffled().take(8)
-        for (i in calon) aksiWaranBot(bots[i])
+        for (i in calon) aksiWaranBot(i, bots[i])
         return waranHarga != hargaSebelum
     }
 
     /** Satu keputusan waran satu bot: jual saat untung
      *  besar / rugi / waktu hampir habis; beli mengejar
      *  kenaikan (FOMO), berburu penurunan, atau acak. */
-    private fun aksiWaranBot(b: BotState) {
+    private fun aksiWaranBot(idx: Int, b: BotState) {
         val hargaLot = waranHarga.toLong() * 100L
         if (hargaLot <= 0L) return
+        // Mode kejar: bot yang jatah IPO-nya terpangkas
+        // memburu kekurangannya selama ±100 langkah awal
+        // perdagangan dan enggan menjual kecuali untung
+        // besar / rugi dalam.
+        val mengejar = idx in waranKejar &&
+            waranSisaLangkah > LANGKAH_DAGANG - 100
         if (b.lotWaran > 0) {
             val pl = if (b.rataWaran > 0)
                 (waranHarga - b.rataWaran) * 100.0 / b.rataWaran
             else 0.0
-            val mauJual = pl >= 25.0 || pl <= -20.0 ||
-                waranSisaLangkah <= 40 ||
-                Random.nextFloat() < 0.10f
+            val mauJual = if (mengejar)
+                pl >= 40.0 || pl <= -35.0
+            else
+                pl >= 25.0 || pl <= -20.0 ||
+                    waranSisaLangkah <= 40 ||
+                    Random.nextFloat() < 0.10f
             if (mauJual) {
                 val lot = if (pl >= 25.0 || waranSisaLangkah <= 40)
                     b.lotWaran
@@ -714,12 +773,13 @@ object DataSaham {
         }
         val ubahIpo =
             (waranHarga - waranHargaIpo) * 100.0 / waranHargaIpo
-        val peluang = when {
+        var peluang = when {
             ubahIpo > 30.0 -> 0.55f
             ubahIpo > 10.0 -> 0.40f
             ubahIpo < -30.0 -> 0.35f
             else -> 0.18f
         }
+        if (mengejar) peluang = minOf(0.85f, peluang * 1.8f)
         if (Random.nextFloat() >= peluang) return
         // Batas eksposur: nilai posisi waran satu bot tidak
         // boleh melewati 10% kekayaannya — waran yang amblas
@@ -770,11 +830,17 @@ object DataSaham {
             waranTekanan += isi / KEDALAMAN_WARAN
             terapkanTekananWaran()
         }
-        if (terisi > 0) b.sejakBeli = 0
+        if (terisi > 0) {
+            b.sejakBeli = 0
+            catatAktivitas(
+                b.nama, "BELI", waranKode, terisi, waranHarga
+            )
+        }
     }
 
     private fun jualWaranBot(b: BotState, lotMinta: Int) {
         var sisa = minOf(lotMinta, b.lotWaran)
+        var terisi = 0
         while (sisa > 0) {
             val hargaLot = waranHarga.toLong() * 100L
             var isi = minOf(sisa, 100)
@@ -795,9 +861,15 @@ object DataSaham {
             waranPoolLot += isi
             b.lotWaran -= isi
             if (b.lotWaran == 0) b.rataWaran = 0.0
+            terisi += isi
             sisa -= isi
             waranTekanan -= isi / KEDALAMAN_WARAN
             terapkanTekananWaran()
+        }
+        if (terisi > 0) {
+            catatAktivitas(
+                b.nama, "JUAL", waranKode, terisi, waranHarga
+            )
         }
     }
 
@@ -815,6 +887,9 @@ object DataSaham {
         else 1.0
         var diterimaPemain = 0L
         if (lotWaran > 0) {
+            catatAktivitas(
+                "Kamu", "JUAL", waranKode, lotWaran, hargaAkhir
+            )
             val kotor =
                 (lotWaran * 100L * hargaAkhir * rasio).toLong()
             val admin = potongAdminJual(kotor)
@@ -918,6 +993,11 @@ object DataSaham {
             waranTekanan += isi / KEDALAMAN_WARAN
             terapkanTekananWaran()
         }
+        if (terisi > 0) {
+            catatAktivitas(
+                "Kamu", "BELI", waranKode, terisi, waranHarga
+            )
+        }
         simpan(c)
         return if (terisi > 0)
             "Membeli $terisi lot $waranKode."
@@ -953,6 +1033,11 @@ object DataSaham {
             sisa -= isi
             waranTekanan -= isi / KEDALAMAN_WARAN
             terapkanTekananWaran()
+        }
+        if (terisi > 0) {
+            catatAktivitas(
+                "Kamu", "JUAL", waranKode, terisi, waranHarga
+            )
         }
         simpan(c)
         return if (terisi > 0)

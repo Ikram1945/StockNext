@@ -92,10 +92,67 @@
             android:textColor="#C7CEDA"
             android:textSize="13sp" />
 
+        <!-- Panel order: ditiru dari halaman saham -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvWaranModeBeli"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:padding="10dp"
+                android:text="BELI"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvWaranModeJual"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:padding="10dp"
+                android:text="JUAL"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvWaranModeLot"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:padding="8dp"
+                android:text="Lot" />
+
+            <TextView
+                android:id="@+id/tvWaranModeUang"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:padding="8dp"
+                android:text="Uang" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -137,6 +194,16 @@
             android:max="100"
             android:progress="10" />
 
+        <TextView
+            android:id="@+id/tvWaranEstimasi"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="end"
+            android:text="≈ Rp 0"
+            android:textColor="#8A94A6"
+            android:textSize="13sp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -144,25 +211,51 @@
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnWaranAksi1"
+                android:id="@+id/btnWaranJual"
                 android:layout_width="0dp"
                 android:layout_height="52dp"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:backgroundTint="#7C4DFF"
-                android:text="Pra-Pesan"
+                android:backgroundTint="#EA3943"
+                android:text="Jual"
                 android:textColor="#FFFFFF" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnWaranAksi2"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:id="@+id/btnWaranBeli"
                 android:layout_width="0dp"
                 android:layout_height="52dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:text="Batalkan"
-                app:strokeColor="#B388FF" />
+                android:backgroundTint="#16C784"
+                android:text="Beli"
+                android:textColor="#06281B" />
         </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Aktivitas Waran"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <ScrollView
+            android:id="@+id/svAktivitasWaran"
+            android:layout_width="match_parent"
+            android:layout_height="150dp"
+            android:layout_marginTop="6dp"
+            android:background="#0D1D3D">
+
+            <TextView
+                android:id="@+id/tvAktivitasWaran"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:padding="10dp"
+                android:text="Belum ada transaksi waran ini."
+                android:textColor="#C7CEDA"
+                android:textSize="12sp" />
+        </ScrollView>
 
         <TextView
             android:id="@+id/tvWaranHasil"
@@ -179,7 +272,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="Waran adalah saham kejutan berumur pendek: namanya acak tiap babak, pra-pesan ala IPO dibuka 1 menit di harga IPO, lalu perdagangan bebas 10 menit melawan kolamnya yang dangkal — harganya bisa terbang atau amblas jauh lebih liar dari saham biasa. Saat waktu habis, waran berakhir dan SEMUA kepemilikan otomatis diselesaikan tunai pada harga terakhir (dipotong admin jual 3%); bila kas kolamnya tidak cukup, pembayaran proporsional. Babak baru langsung dimulai sesudahnya."
+            android:text="Waran adalah saham kejutan berumur pendek: namanya acak tiap babak, pra-pesan ala IPO dibuka 1 menit di harga IPO — bila pesanan membludak melewati float, waran dibuka MELONJAK di atas harga IPO seperti IPO sungguhan — lalu perdagangan bebas 10 menit melawan kolamnya yang dangkal, jadi harganya bisa terbang atau amblas jauh lebih liar dari saham biasa. Saat waktu habis, waran berakhir dan SEMUA kepemilikan otomatis diselesaikan tunai pada harga terakhir (dipotong admin jual 3%); bila kas kolamnya tidak cukup, pembayaran proporsional. Babak baru langsung dimulai sesudahnya."
             android:textColor="#8A94A6"
             android:textSize="12sp" />
     </LinearLayout>

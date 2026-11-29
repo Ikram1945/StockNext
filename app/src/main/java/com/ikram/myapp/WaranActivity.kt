@@ -13,11 +13,15 @@ import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * Halaman WARAN: saham kejutan berumur pendek. Menampilkan
- * babak berjalan (pra-pesan IPO 1 menit, lalu dagang
- * 10 menit), grafik harganya, kepemilikan pemain, dan
- * panel pesan / beli / jual. Mesin pasar tetap berjalan
- * selama halaman ini tampil, sama seperti halaman lain.
+ * Halaman WARAN: saham kejutan berumur pendek. Panel
+ * ordernya ditiru dari halaman saham (tab BELI/JUAL,
+ * tab Lot/Uang, stepper + geseran, estimasi, tombol
+ * Jual/Beli) supaya cara pakainya sama persis; selama
+ * fase pra-pesan tombol Beli menjadi Pra-Pesan dan
+ * tombol Jual menjadi Batalkan Pra-Pesan. Ada pula
+ * umpan aktivitas khusus waran berjalan, grafik, dan
+ * hitung mundur fasenya. Mesin pasar tetap berjalan
+ * selama halaman ini tampil.
  */
 class WaranActivity : AppCompatActivity() {
 
@@ -28,13 +32,22 @@ class WaranActivity : AppCompatActivity() {
     private lateinit var grafik: GrafikHargaView
     private lateinit var tvKolam: TextView
     private lateinit var tvPunya: TextView
+    private lateinit var tvModeBeli: TextView
+    private lateinit var tvModeJual: TextView
+    private lateinit var tvModeLot: TextView
+    private lateinit var tvModeUang: TextView
     private lateinit var tvJumlah: TextView
     private lateinit var seek: SeekBar
-    private lateinit var btnAksi1: MaterialButton
-    private lateinit var btnAksi2: MaterialButton
+    private lateinit var tvEstimasi: TextView
+    private lateinit var btnBeli: MaterialButton
+    private lateinit var btnJual: MaterialButton
+    private lateinit var tvAktivitas: TextView
     private lateinit var tvHasil: TextView
 
-    private var jumlah = 10
+    private var jumlahLot = 10
+    private var modeSisiBeli = true
+    private var modeUang = false
+    private var sedangGeser = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val lokal = Locale("in", "ID")
@@ -77,61 +90,105 @@ class WaranActivity : AppCompatActivity() {
         grafik = findViewById(R.id.grafikWaran)
         tvKolam = findViewById(R.id.tvWaranKolam)
         tvPunya = findViewById(R.id.tvWaranPunya)
+        tvModeBeli = findViewById(R.id.tvWaranModeBeli)
+        tvModeJual = findViewById(R.id.tvWaranModeJual)
+        tvModeLot = findViewById(R.id.tvWaranModeLot)
+        tvModeUang = findViewById(R.id.tvWaranModeUang)
         tvJumlah = findViewById(R.id.tvWaranJumlah)
         seek = findViewById(R.id.seekWaran)
-        btnAksi1 = findViewById(R.id.btnWaranAksi1)
-        btnAksi2 = findViewById(R.id.btnWaranAksi2)
+        tvEstimasi = findViewById(R.id.tvWaranEstimasi)
+        btnBeli = findViewById(R.id.btnWaranBeli)
+        btnJual = findViewById(R.id.btnWaranJual)
+        tvAktivitas = findViewById(R.id.tvAktivitasWaran)
         tvHasil = findViewById(R.id.tvWaranHasil)
 
         findViewById<TextView>(R.id.btnKembaliWaran)
             .setOnClickListener { finish() }
+        tvModeBeli.setOnClickListener {
+            modeSisiBeli = true
+            aturMode()
+            perbaruiJumlah()
+        }
+        tvModeJual.setOnClickListener {
+            modeSisiBeli = false
+            aturMode()
+            perbaruiJumlah()
+        }
+        tvModeLot.setOnClickListener {
+            modeUang = false
+            aturMode()
+            perbaruiJumlah()
+        }
+        tvModeUang.setOnClickListener {
+            modeUang = true
+            aturMode()
+            perbaruiJumlah()
+        }
         findViewById<MaterialButton>(R.id.btnWaranKurang)
             .setOnClickListener {
-                jumlah = maxOf(1, jumlah - 1)
-                tampilkan()
+                if (jumlahLot > 0) {
+                    jumlahLot--
+                    perbaruiJumlah()
+                }
             }
         findViewById<MaterialButton>(R.id.btnWaranTambah)
             .setOnClickListener {
-                jumlah++
-                tampilkan()
+                if (jumlahLot < kapasitasLot()) {
+                    jumlahLot++
+                    perbaruiJumlah()
+                }
             }
         seek.setOnSeekBarChangeListener(
             object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(
                     sb: SeekBar?, progress: Int, fromUser: Boolean
                 ) {
-                    if (fromUser) {
-                        jumlah = maxOf(1, progress)
-                        tvJumlah.text = "$jumlah lot"
+                    if (!fromUser) return
+                    if (modeUang) {
+                        val kapUang = kapasitasUang()
+                        val hargaLot = hargaAcuan().toLong() * 100L
+                        val uang = kapUang * progress / 1000L
+                        jumlahLot = if (hargaLot > 0)
+                            (uang / hargaLot).toInt() else 0
+                    } else {
+                        jumlahLot = progress
                     }
+                    perbaruiJumlah()
                 }
 
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+                override fun onStartTrackingTouch(sb: SeekBar?) {
+                    sedangGeser = true
+                }
+
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    sedangGeser = false
+                    perbaruiJumlah()
+                }
             }
         )
-        btnAksi1.setOnClickListener {
+        btnBeli.setOnClickListener {
             val pesan = if (DataSaham.waranFase ==
                 DataSaham.FASE_PRAPESAN
             ) {
-                DataSaham.praPesanWaran(this, jumlah)
+                DataSaham.praPesanWaran(this, jumlahLot)
             } else {
-                DataSaham.beliWaranPemain(this, jumlah)
+                DataSaham.beliWaranPemain(this, jumlahLot)
             }
             Toast.makeText(this, pesan, Toast.LENGTH_LONG).show()
             tampilkan()
         }
-        btnAksi2.setOnClickListener {
+        btnJual.setOnClickListener {
             val pesan = if (DataSaham.waranFase ==
                 DataSaham.FASE_PRAPESAN
             ) {
                 DataSaham.batalPraPesanWaran(this)
             } else {
-                DataSaham.jualWaranPemain(this, jumlah)
+                DataSaham.jualWaranPemain(this, jumlahLot)
             }
             Toast.makeText(this, pesan, Toast.LENGTH_LONG).show()
             tampilkan()
         }
+        aturMode()
         tampilkan()
     }
 
@@ -150,6 +207,100 @@ class WaranActivity : AppCompatActivity() {
 
     private fun rp(nilai: Long): String =
         "Rp " + formatAngka.format(nilai)
+
+    /** Harga yang dipakai panel: harga IPO selama
+     *  pra-pesan, harga pasar selama perdagangan. */
+    private fun hargaAcuan(): Int =
+        if (DataSaham.waranFase == DataSaham.FASE_PRAPESAN)
+            DataSaham.waranHargaIpo
+        else DataSaham.waranHarga
+
+    /** Meniru kapasitasLot halaman saham: sisi beli
+     *  dibatasi saldo, sisi jual dibatasi kepemilikan
+     *  (selama pra-pesan: jumlah pra-pesan tercatat). */
+    private fun kapasitasLot(): Int {
+        val hargaLot = hargaAcuan().toLong() * 100L
+        if (hargaLot <= 0) return 0
+        val kap = if (modeSisiBeli) {
+            DataSaham.saldo / hargaLot
+        } else if (DataSaham.waranFase == DataSaham.FASE_PRAPESAN) {
+            DataSaham.waranPraLot.toLong()
+        } else {
+            DataSaham.lotWaran.toLong()
+        }
+        return kap.toInt().coerceIn(0, 100_000)
+    }
+
+    private fun kapasitasUang(): Long {
+        val hargaLot = hargaAcuan().toLong() * 100L
+        return if (modeSisiBeli) {
+            DataSaham.saldo
+        } else if (DataSaham.waranFase == DataSaham.FASE_PRAPESAN) {
+            DataSaham.waranPraBayar
+        } else {
+            DataSaham.lotWaran * hargaLot
+        }
+    }
+
+    /** Warna tab mode, sama seperti halaman saham. */
+    private fun aturMode() {
+        tvModeBeli.setBackgroundColor(
+            Color.parseColor(if (modeSisiBeli) "#16C784" else "#12234A")
+        )
+        tvModeBeli.setTextColor(
+            Color.parseColor(if (modeSisiBeli) "#06281B" else "#8A94A6")
+        )
+        tvModeJual.setBackgroundColor(
+            Color.parseColor(if (!modeSisiBeli) "#EA3943" else "#12234A")
+        )
+        tvModeJual.setTextColor(
+            Color.parseColor(if (!modeSisiBeli) "#FFFFFF" else "#8A94A6")
+        )
+        tvModeLot.setBackgroundColor(
+            Color.parseColor(if (!modeUang) "#2E4A7A" else "#12234A")
+        )
+        tvModeLot.setTextColor(
+            Color.parseColor(if (!modeUang) "#FFFFFF" else "#8A94A6")
+        )
+        tvModeUang.setBackgroundColor(
+            Color.parseColor(if (modeUang) "#2E4A7A" else "#12234A")
+        )
+        tvModeUang.setTextColor(
+            Color.parseColor(if (modeUang) "#FFFFFF" else "#8A94A6")
+        )
+    }
+
+    /** Sinkron jumlah, geseran & estimasi — meniru
+     *  perbaruiJumlahLot halaman saham. */
+    private fun perbaruiJumlah() {
+        val kapLot = kapasitasLot()
+        if (kapLot <= 0) jumlahLot = 0
+        else if (jumlahLot > kapLot) jumlahLot = kapLot
+        if (jumlahLot < 0) jumlahLot = 0
+
+        if (!sedangGeser) {
+            if (modeUang) {
+                seek.max = 1000
+                val kapUang = kapasitasUang()
+                val uang = jumlahLot * hargaAcuan().toLong() * 100L
+                seek.progress =
+                    if (kapUang > 0) (uang * 1000L / kapUang).toInt()
+                    else 0
+            } else {
+                seek.max = maxOf(1, kapLot)
+                seek.progress = jumlahLot
+            }
+        }
+
+        val nilai = jumlahLot * hargaAcuan().toLong() * 100L
+        if (modeUang) {
+            tvJumlah.text = rp(nilai)
+            tvEstimasi.text = "≈ $jumlahLot lot"
+        } else {
+            tvJumlah.text = "$jumlahLot lot"
+            tvEstimasi.text = "≈ " + rp(nilai)
+        }
+    }
 
     /** Sisa waktu fase berjalan sebagai m:ss (1 langkah
      *  pasar = 1,5 detik). */
@@ -208,25 +359,38 @@ class WaranActivity : AppCompatActivity() {
         }
         tvPunya.text = baris.toString()
 
-        // Panel pesan menyesuaikan fase.
+        // Tombol mengikuti fase, seperti fungsi panel saham.
         if (d.waranFase == DataSaham.FASE_PRAPESAN) {
-            btnAksi1.text = "Pra-Pesan"
-            btnAksi2.text = "Batalkan Pra-Pesan"
-            btnAksi2.isEnabled = d.waranPraLot > 0
+            btnBeli.text = "Pra-Pesan"
+            btnJual.text = "Batalkan Pra-Pesan"
+            btnJual.isEnabled = d.waranPraLot > 0
         } else {
-            btnAksi1.text = "Beli"
-            btnAksi2.text = "Jual"
-            btnAksi2.isEnabled = d.lotWaran > 0
+            btnBeli.text = "Beli"
+            btnJual.text = "Jual"
+            btnJual.isEnabled = d.lotWaran > 0
         }
-        val hargaAcuan = if (d.waranFase == DataSaham.FASE_PRAPESAN)
-            d.waranHargaIpo else d.waranHarga
-        val maksSaldo = if (hargaAcuan > 0)
-            (d.saldo / (hargaAcuan * 100L)).toInt() else 0
-        val maks = maxOf(1, minOf(maksSaldo, d.waranPoolLot))
-        if (jumlah > maks) jumlah = maks
-        seek.max = maks
-        if (seek.progress != jumlah) seek.progress = jumlah
-        tvJumlah.text = "$jumlah lot"
+        perbaruiJumlah()
+
+        // Umpan aktivitas khusus waran ini, format sama
+        // seperti umpan di halaman saham.
+        val barisFeed = if (d.aktivitasPasar.isEmpty()) {
+            emptyList()
+        } else {
+            d.aktivitasPasar.split(";").mapNotNull { entri ->
+                val b = entri.split("|")
+                if (b.size == 6 && b[2] == d.waranKode) {
+                    val ikon = if (b[1] == "BELI") "🟢" else "🔴"
+                    val harga = b[4].toIntOrNull() ?: 0
+                    "$ikon ${b[5]} • ${b[0]} ${b[1]} ${b[3]} lot @ " +
+                        teksAngka(harga.toLong())
+                } else null
+            }
+        }
+        tvAktivitas.text = if (barisFeed.isEmpty()) {
+            "Belum ada transaksi waran ini."
+        } else {
+            barisFeed.take(30).joinToString("\n")
+        }
 
         tvHasil.text = if (d.waranHasilTerakhir.isEmpty())
             "Belum ada waran yang berakhir."
