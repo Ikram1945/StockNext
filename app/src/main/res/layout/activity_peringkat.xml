@@ -40,6 +40,18 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- Akun resmi aplikasi: terpancang, bukan peserta -->
+    <TextView
+        android:id="@+id/tvAkunStockNext"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:background="#0D1D3D"
+        android:padding="12dp"
+        android:text="🏛️ StockNext — akun resmi aplikasi"
+        android:textColor="#E8C33D"
+        android:textSize="14sp" />
+
     <!-- Posisi pengguna -->
     <TextView
         android:id="@+id/tvPosisiSaya"

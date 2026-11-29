@@ -38,6 +38,7 @@ import kotlin.math.abs
 class PeringkatActivity : AppCompatActivity() {
 
     private lateinit var tvPapan: TextView
+    private lateinit var tvAkun: TextView
     private lateinit var tvPosisiSaya: TextView
 
     private val handler = Handler(Looper.getMainLooper())
@@ -77,6 +78,7 @@ class PeringkatActivity : AppCompatActivity() {
         setContentView(R.layout.activity_peringkat)
 
         tvPapan = findViewById(R.id.tvPapan)
+        tvAkun = findViewById(R.id.tvAkunStockNext)
         tvPosisiSaya = findViewById(R.id.tvPosisiSaya)
         findViewById<TextView>(R.id.btnKembaliPeringkat).setOnClickListener {
             finish()
@@ -109,6 +111,11 @@ class PeringkatActivity : AppCompatActivity() {
                 "${daftar.size} peserta • Kekayaan bersih " +
                 teksRp(saya.kekayaan)
         }
+        tvAkun.text = "🏛️ StockNext — akun resmi aplikasi " +
+            "(bukan peserta, tidak berdagang)\n" +
+            "Saldo ${teksRp(DataSaham.saldoStockNext)} • " +
+            "terkumpul dari biaya admin 3% setiap penjualan " +
+            "saham di pasar ini"
         tvPapan.text = susunPapan(daftar)
     }
 

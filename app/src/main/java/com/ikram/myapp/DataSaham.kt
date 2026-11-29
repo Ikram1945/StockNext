@@ -167,6 +167,26 @@ object DataSaham {
      *  Ditampilkan sebagai pita aktivitas di halaman saham. */
     var aktivitasPasar: String = ""
 
+    /** Saldo akun resmi aplikasi: "StockNext". BUKAN peserta
+     *  pasar — tidak berdagang, tidak masuk peringkat, tidak
+     *  punya saham. Isinya hanya bertambah dari biaya admin
+     *  penjualan dan hanya dipajang (di halaman Peringkat). */
+    var saldoStockNext: Long = 0L
+
+    /** Biaya admin penjualan: 3% dari nilai kotor penjualan,
+     *  dipotong dari hasil penjual dan masuk ke akun resmi
+     *  StockNext. Berlaku untuk SEMUA penjualan — bot maupun
+     *  pemain, tercocokkan antar peserta maupun ke kolam,
+     *  sukarela maupun sita paksa. Mengembalikan besar
+     *  potongannya. Uangnya berpindah dari penjual, tidak
+     *  diciptakan dari ketiadaan. */
+    fun potongAdminJual(nilaiKotor: Long): Long {
+        if (nilaiKotor <= 0) return 0L
+        val admin = nilaiKotor * 3 / 100
+        saldoStockNext += admin
+        return admin
+    }
+
     /** Riwayat bot GUGUR (bangkrut): entri dipisah ";",
      *  kolom dipisah "|": NAMA|GAYA|MODAL|SISA|RUGI|WAKTU-MS.
      *  Terbaru di depan, maks 100 entri tersimpan. */
@@ -429,14 +449,18 @@ object DataSaham {
         if (tunggakan >= 2) {
             // PENYITAAN: semua saham dijual paksa, saldo diambil bank.
             var hasil = saldo
+            var nilaiSahamSita = 0L
             for (s in semua) {
                 if (s.lot > 0) {
                     realizedPl += ((s.harga - s.hargaRata) * s.lot * 100).toLong()
-                    hasil += s.lot * 100L * s.harga
+                    nilaiSahamSita += s.lot * 100L * s.harga
                     s.lot = 0
                     s.hargaRata = 0.0
                 }
             }
+            // Penjualan paksa pun penjualan: hasil sahamnya
+            // kena biaya admin 3% ke akun StockNext.
+            hasil += nilaiSahamSita - potongAdminJual(nilaiSahamSita)
             saldo = hasil - minOf(hasil, sisaUtang)
             pinjamanAktif = false
             sisaUtang = 0L
@@ -997,7 +1021,8 @@ object DataSaham {
             val feeB = (nilai * FEE_BOT).toLong()
             val feeJ = (nilai * FEE_BOT).toLong()
             ordB.bot.saldo -= nilai + feeB
-            ordJ.bot.saldo += nilai - feeJ
+            val adminJ = potongAdminJual(nilai)
+            ordJ.bot.saldo += nilai - feeJ - adminJ
             s.poolUang += feeB + feeJ
             catatBeliBot(ordB.bot, idx, s, pindah)
             catatJualBot(ordJ.bot, idx, s, pindah)
@@ -1044,7 +1069,8 @@ object DataSaham {
                 if (isi <= 0) break
                 val nilai = hargaKini * isi
                 val fee = (nilai * FEE_BOT).toLong()
-                ord.bot.saldo += nilai - fee
+                val admin = potongAdminJual(nilai)
+                ord.bot.saldo += nilai - fee - admin
                 s.poolUang -= nilai - fee
                 s.poolLot += isi
                 catatJualBot(ord.bot, idx, s, isi)
@@ -1292,6 +1318,7 @@ object DataSaham {
         riwayatGugur = p.getString("gugur", "") ?: ""
         totalGugur = p.getInt("totalGugur", 0)
         totalRugiGugur = p.getLong("totalRugiGugur", 0L)
+        saldoStockNext = p.getLong("saldoStockNext", 0L)
 
         val hariIni = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val tersimpan = p.getString("tanggal", hariIni) ?: hariIni
@@ -1367,6 +1394,7 @@ object DataSaham {
         e.putString("gugur", riwayatGugur)
         e.putInt("totalGugur", totalGugur)
         e.putLong("totalRugiGugur", totalRugiGugur)
+        e.putLong("saldoStockNext", saldoStockNext)
         e.putString("kabarBot", kabarBot)
         for (s in semua) {
             val k = s.kode + "_"
@@ -1627,6 +1655,7 @@ object DataSaham {
         riwayatGugur = ""
         totalGugur = 0
         totalRugiGugur = 0L
+        saldoStockNext = 0L
         simpan(c)
     }
 }

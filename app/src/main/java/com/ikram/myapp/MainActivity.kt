@@ -430,6 +430,9 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
         val hasil = hargaLotJual * lotIsi
+        // Biaya admin penjualan 3% dari hasil kotor masuk ke
+        // akun resmi StockNext; pemain menerima bersihnya.
+        val diterima = hasil - DataSaham.potongAdminJual(hasil)
         prosesOrder {
             // Untung/rugi penjualan ini terkunci sebagai realized.
             DataSaham.realizedPl +=
@@ -437,7 +440,7 @@ class MainActivity : AppCompatActivity() {
             s.lot -= lotIsi
             s.poolLot += lotIsi
             s.poolUang -= hasil
-            DataSaham.saldo += hasil
+            DataSaham.saldo += diterima
             if (s.lot == 0) s.hargaRata = 0.0
             DataSaham.catatAktivitas("Kamu", "JUAL", s.kode, lotIsi, hargaJual)
             DataSaham.dampakOrderPemain(s, -lotIsi)
