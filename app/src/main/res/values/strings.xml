@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">test1</string>
+    <string name="app_name">StockNext</string>
     <string name="hello_world">Hello, Material You!</string>
     <string name="fab_description">Add</string>
     <string name="fab_clicked">FAB clicked</string>
