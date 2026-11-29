@@ -140,6 +140,7 @@ class AsetActivity : AppCompatActivity() {
         DataSaham.muat(this)
         tampilkan()
         perbaruiBeritaPasar()
+        tampilkanLaporanPulang()
     }
 
     override fun onResume() {
@@ -259,6 +260,19 @@ class AsetActivity : AppCompatActivity() {
         } else {
             "Dimiliki: 0 lot"
         }
+    }
+
+    /** Laporan pasar selama pengguna pergi (mekanisme waktu
+     *  kalender di DataSaham.kejarWaktu), ditampilkan sekali
+     *  sebagai dialog saat menu aset dibuka. */
+    private fun tampilkanLaporanPulang() {
+        val isi = DataSaham.ambilLaporanPulang(this)
+        if (isi.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("🕒 Selama Kamu Pergi")
+            .setMessage(isi)
+            .setPositiveButton("Siap", null)
+            .show()
     }
 
     private fun resetAset() {

@@ -3,9 +3,12 @@ package com.ikram.myapp
 import android.content.Context
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -109,6 +112,18 @@ object DataSaham {
 
     /** Riwayat: entri dipisah ';', format JENIS|KODE|LOT|HARGA|WAKTU. */
     var riwayat: String = ""
+
+    /** Cap waktu (epoch milidetik) keadaan ini terakhir disimpan.
+     *  Inilah jantung mekanisme waktu kalender: saat aplikasi
+     *  dibuka lagi, selisih waktu sejak cap ini = lamanya pasar
+     *  "berjalan tanpa ditonton", dan selisih itu disimulasikan
+     *  ulang oleh kejarWaktu() — tanpa server, tanpa internet,
+     *  murni dari jam dan kalender HP. */
+    var terakhirAktif: Long = 0L
+
+    /** Laporan "selama kamu pergi" hasil kejarWaktu(); ditampilkan
+     *  sekali oleh menu aset lewat ambilLaporanPulang(). */
+    var laporanPulang: String = ""
 
     val bbca = SahamState(
         "BBCA", "PT Bank Central Asia Tbk.", 123_270_000_000L,
@@ -413,10 +428,17 @@ object DataSaham {
         detikKeAngsuran = p.getFloat("detikKeAngsuran", 0f).toDouble()
         bungaPinjaman = p.getFloat("bungaPinjaman", 0f).toDouble()
         riwayat = p.getString("riwayat", "") ?: ""
+        terakhirAktif = p.getLong("terakhirAktif", 0L)
+        laporanPulang = p.getString("laporanPulang", "") ?: ""
 
         val hariIni = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val tersimpan = p.getString("tanggal", hariIni) ?: hariIni
         val hariBaru = tersimpan != hariIni
+        // Bila ketiadaan cukup lama, gulungan hari ditangani oleh
+        // simulasi kejarWaktu() langkah demi langkah (bisa banyak
+        // hari sekaligus), jadi gulungan warisan di bawah dilewati.
+        val perluKejar = terakhirAktif > 0L &&
+            System.currentTimeMillis() - terakhirAktif >= AMBANG_KEJAR_DETIK * 1000
 
         for (s in semua) {
             val k = s.kode + "_"
@@ -437,22 +459,9 @@ object DataSaham {
             s.sisaBerita = p.getInt(k + "sisaBerita", 0)
             s.sentimenBerita = p.getInt(k + "sentimenBerita", 0)
             s.kuatBerita = p.getInt(k + "kuatBerita", 0)
-            if (hariBaru) {
-                s.prevClose = s.harga
-                s.open = s.harga
-                s.high = s.harga
-                s.low = s.harga
-                s.volume = 0L
-                s.value = 0L
-                s.momentum = 0.0
-                s.fase = FASE_NETRAL
-                s.sisaFase = 30
-                s.berita = ""
-                s.sisaBerita = 0
-                s.sentimenBerita = 0
-                s.kuatBerita = 0
-            }
+            if (hariBaru && !perluKejar) gulungHari(s)
         }
+        if (perluKejar) kejarWaktu(c)
     }
 
     fun simpan(c: Context) {
@@ -471,6 +480,11 @@ object DataSaham {
         e.putFloat("bungaPinjaman", bungaPinjaman.toFloat())
         e.putString("riwayat", riwayat)
         e.putString("tanggal", hariIni)
+        // Setiap penyimpanan memperbarui cap waktu: dari sinilah
+        // kejarWaktu() nanti tahu sudah berapa lama pengguna pergi.
+        terakhirAktif = System.currentTimeMillis()
+        e.putLong("terakhirAktif", terakhirAktif)
+        e.putString("laporanPulang", laporanPulang)
         for (s in semua) {
             val k = s.kode + "_"
             e.putInt(k + "harga", s.harga)
@@ -492,6 +506,213 @@ object DataSaham {
             e.putInt(k + "kuatBerita", s.kuatBerita)
         }
         e.apply()
+    }
+
+    // ===== Mekanisme waktu kalender =====
+    // Pasar tetap hidup saat aplikasi ditutup, tanpa server dan
+    // tanpa internet. Caranya: setiap simpan() mencatat cap waktu.
+    // Saat muat() menemukan pengguna sudah pergi cukup lama, masa
+    // ketiadaan itu DISIMULASIKAN ULANG memakai mesin pasar yang
+    // sama persis seperti saat aplikasi terbuka:
+    // - Pergi sampai +/-12 jam: disimulasikan langkah demi langkah
+    //   (1 langkah = 1,5 detik) dengan gerakkanHarga() yang asli.
+    // - Pergi lebih lama: langkah diperbesar (langkahOffline) —
+    //   kebisingan diskala akar langkah mengikuti sifat jalan acak,
+    //   peluang fase/berita digabung per langkah — supaya hasilnya
+    //   setara tanpa membuat HP menghitung jutaan langkah.
+    // - Setiap pergantian TANGGAL kalender di tengah simulasi,
+    //   hari digulung: prevClose jadi harga terakhir hari itu,
+    //   jadi batas ARA/ARB +/-20% berlaku per hari seperti bursa
+    //   sungguhan, dan kenaikan/penurunan bisa menumpuk hari ke hari.
+    // - Ketiadaan dibatasi 30 hari; jam HP yang dimundurkan
+    //   diabaikan (selisih negatif = tidak ada simulasi).
+    // Jam pinjaman bank SENGAJA tidak ikut mekanisme ini: angsuran
+    // jatuh tempo tiap 60 detik waktu aplikasi berjalan; kalau ikut
+    // waktu kalender, pergi 2 jam berarti 120 angsuran jatuh tempo
+    // sekaligus dan penyitaan tidak terhindarkan.
+
+    /** Ambang ketiadaan (detik) sebelum pasar disimulasikan ulang. */
+    private const val AMBANG_KEJAR_DETIK = 120L
+
+    /** Batas lama ketiadaan yang disimulasikan: 30 hari. */
+    private const val MAKS_KEJAR_DETIK = 30L * 24 * 3600
+
+    /** Langkah persis maksimum per saham sebelum langkah diperbesar. */
+    private const val MAKS_LANGKAH_PERSIS = 30_000
+
+    /** Gulung hari satu saham: harga terakhir jadi patokan hari
+     *  baru (prevClose/open/high/low), statistik harian dan mesin
+     *  pasar direset — sama seperti pergantian hari warisan. */
+    private fun gulungHari(s: SahamState) {
+        s.prevClose = s.harga
+        s.open = s.harga
+        s.high = s.harga
+        s.low = s.harga
+        s.volume = 0L
+        s.value = 0L
+        s.momentum = 0.0
+        s.fase = FASE_NETRAL
+        s.sisaFase = 30
+        s.berita = ""
+        s.sisaBerita = 0
+        s.sentimenBerita = 0
+        s.kuatBerita = 0
+    }
+
+    /** Epoch milidetik tengah malam berikutnya sesudah `dari`. */
+    private fun tengahMalamBerikutnya(dari: Long): Long {
+        val kal = Calendar.getInstance()
+        kal.timeInMillis = dari
+        kal.set(Calendar.HOUR_OF_DAY, 0)
+        kal.set(Calendar.MINUTE, 0)
+        kal.set(Calendar.SECOND, 0)
+        kal.set(Calendar.MILLISECOND, 0)
+        kal.add(Calendar.DAY_OF_YEAR, 1)
+        return kal.timeInMillis
+    }
+
+    /** Satu langkah pasar versi diperbesar: mewakili `langkah`
+     *  langkah biasa sekaligus, dengan matematika yang setara
+     *  gerakkanHarga(). Hanya dipakai untuk ketiadaan sangat lama. */
+    private fun langkahOffline(s: SahamState, langkah: Int) {
+        // 1) Siklus fase bandar
+        if (s.sisaFase > 0) s.sisaFase -= langkah
+        if (s.sisaFase <= 0) gantiFase(s)
+
+        // 2) Berita: peluang muncul digabung untuk `langkah` langkah
+        if (s.sisaBerita > 0) s.sisaBerita -= langkah
+        if (s.sisaBerita <= 0) {
+            s.berita = ""
+            s.sentimenBerita = 0
+            s.kuatBerita = 0
+            val peluang = 1.0 - (1.0 - 0.03).pow(langkah)
+            if (Random.nextDouble() < peluang) munculkanBerita(s)
+        }
+
+        // 3) Momentum meluluh menuju target, seolah dilalui
+        //    `langkah` kali; sentakan bandar digabung peluangnya.
+        val biasBerita = if (s.sisaBerita > 0)
+            s.sentimenBerita * (0.6 + 0.6 * s.kuatBerita) else 0.0
+        val target = biasFase(s.fase) + biasBerita
+        val luluh = 1.0 - (1.0 - 0.12).pow(langkah)
+        s.momentum += (target - s.momentum) * luluh
+        val peluangSentak = 1.0 - (1.0 - 0.015).pow(langkah)
+        if (Random.nextDouble() < peluangSentak) {
+            s.momentum += Random.nextDouble(-2.5, 2.5)
+        }
+        s.momentum = s.momentum.coerceIn(-4.5, 4.5)
+
+        // 4) Langkah harga: jumlah `langkah` kebisingan seragam
+        //    -3..3 (simpangan baku 2 per langkah) didekati sebaran
+        //    normal berskala akar langkah, ditambah sumbangan
+        //    momentum per langkah.
+        val ramai = if (s.sisaBerita > 0) 1.25 else 1.0
+        val z = Random.nextDouble() + Random.nextDouble() +
+            Random.nextDouble() - 1.5
+        val bising = z * 2.0 * 2.0 * sqrt(langkah.toDouble()) *
+            s.volatil * ramai
+        val total = (bising + s.momentum * langkah).roundToInt()
+        var baru = s.harga + total * fraksi(s.harga)
+
+        // Batas ARA/ARB hari berjalan tetap berlaku.
+        val batasBawah = s.prevClose * 80 / 100
+        val batasAtas = s.prevClose * 120 / 100
+        baru = baru.coerceIn(batasBawah, batasAtas)
+        val f = fraksi(baru)
+        baru = (baru / f) * f
+        if (baru == s.harga) return
+        s.harga = baru
+
+        if (s.harga > s.high) s.high = s.harga
+        if (s.harga < s.low) s.low = s.harga
+
+        val tambah = Random.nextLong(20_000L, 180_001L) * langkah
+        s.volume += tambah
+        s.value += tambah * s.harga
+    }
+
+    /** Mensimulasikan pasar selama pengguna pergi, berdasarkan
+     *  cap terakhirAktif. Mengisi laporanPulang dan menyimpan. */
+    private fun kejarWaktu(c: Context) {
+        val sekarang = System.currentTimeMillis()
+        var selisihDetik = (sekarang - terakhirAktif) / 1000
+        if (selisihDetik < AMBANG_KEJAR_DETIK) return
+        if (selisihDetik > MAKS_KEJAR_DETIK) selisihDetik = MAKS_KEJAR_DETIK
+
+        val hargaAwal = semua.associate { it.kode to it.harga }
+        val beritaTerakhir = mutableMapOf<String, String>()
+
+        // 1 langkah mesin = 1,5 detik waktu aplikasi.
+        val totalLangkah = (selisihDetik * 2 / 3).toInt()
+        val langkah = maxOf(
+            1,
+            (totalLangkah + MAKS_LANGKAH_PERSIS - 1) / MAKS_LANGKAH_PERSIS
+        )
+        val jumlahLangkah = totalLangkah / langkah
+        val milisPerLangkah = langkah * 1500L
+
+        var jamVirtual = terakhirAktif
+        var batasHari = tengahMalamBerikutnya(jamVirtual)
+
+        var i = 0
+        while (i < jumlahLangkah) {
+            jamVirtual += milisPerLangkah
+            if (jamVirtual >= batasHari) {
+                // Tanggal kalender berganti di tengah simulasi:
+                // gulung hari untuk semua saham lebih dulu.
+                for (s in semua) gulungHari(s)
+                batasHari = tengahMalamBerikutnya(jamVirtual)
+            }
+            for (s in semua) {
+                val beritaSebelum = s.berita
+                if (langkah == 1) gerakkanHarga(s) else langkahOffline(s, langkah)
+                if (s.berita.isNotEmpty() && s.berita != beritaSebelum) {
+                    beritaTerakhir[s.kode] = s.berita
+                }
+            }
+            i++
+        }
+
+        // Susun laporan "selama kamu pergi" untuk pengguna.
+        val sb = StringBuilder()
+        sb.append("Pasar tetap berjalan selama kamu pergi (")
+            .append(durasiTeks(selisihDetik)).append("):")
+        for (s in semua) {
+            val awal = hargaAwal[s.kode] ?: s.harga
+            val persen = if (awal != 0) (s.harga - awal) * 100.0 / awal else 0.0
+            val tanda = if (persen > 0) "+" else ""
+            sb.append("\n\n• ").append(s.kode).append(": ")
+                .append(rp(awal.toLong())).append(" → ")
+                .append(rp(s.harga.toLong())).append(" (").append(tanda)
+                .append(String.format(Locale("in", "ID"), "%.2f", persen))
+                .append("%)")
+            val b = beritaTerakhir[s.kode]
+            if (b != null) sb.append("\n   📰 ").append(b)
+        }
+        laporanPulang = sb.toString()
+        simpan(c)
+    }
+
+    private fun durasiTeks(detik: Long): String {
+        val hari = detik / 86400
+        val jam = (detik % 86400) / 3600
+        val menit = (detik % 3600) / 60
+        return when {
+            hari > 0 -> "$hari hari $jam jam"
+            jam > 0 -> "$jam jam $menit menit"
+            else -> "$menit menit"
+        }
+    }
+
+    /** Ambil laporan "selama kamu pergi" (sekali tampil), lalu
+     *  kosongkan supaya tidak muncul dua kali. */
+    fun ambilLaporanPulang(c: Context): String {
+        val isi = laporanPulang
+        if (isi.isNotEmpty()) {
+            laporanPulang = ""
+            simpan(c)
+        }
+        return isi
     }
 
     fun tambahRiwayat(jenis: String, kode: String, lot: Int, harga: Int) {
@@ -522,6 +743,7 @@ object DataSaham {
             s.hargaRata = 0.0
         }
         riwayat = ""
+        laporanPulang = ""
         simpan(c)
     }
 }
