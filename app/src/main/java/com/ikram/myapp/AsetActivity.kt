@@ -17,8 +17,11 @@ import kotlin.math.abs
 
 /**
  * MENU UTAMA (halaman pertama saat aplikasi dibuka): ringkasan
- * aset, daftar saham yang bisa dipilih (BBCA & BUMI), tambah
- * saldo, reset, dan riwayat transaksi.
+ * aset, daftar saham yang bisa dipilih (BBCA & BUMI), pinjaman
+ * bank, peringkat kekayaan, dan reset.
+ *
+ * Sembilan bot ikut bertransaksi di pasar yang sama; arus order
+ * mereka ikut menggerakkan harga (DataSaham.langkahBot).
  *
  * Harga kedua saham ikut bergerak di halaman ini juga, supaya
  * menu terasa hidup. Mengetuk baris saham membuka MainActivity
@@ -41,7 +44,6 @@ class AsetActivity : AppCompatActivity() {
     private lateinit var tvHargaBumi: TextView
     private lateinit var tvPerubahanBumi: TextView
     private lateinit var tvPunyaBumi: TextView
-    private lateinit var tvRiwayat: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private val lokal = Locale("in", "ID")
@@ -59,6 +61,12 @@ class AsetActivity : AppCompatActivity() {
                 if (DataSaham.gerakkanHarga(s)) berubah = true
             }
             if (berubah) {
+                DataSaham.simpan(this@AsetActivity)
+                tampilkan()
+            }
+            // Bot bertransaksi; arus order mereka bisa mendorong
+            // harga kedua saham.
+            if (DataSaham.langkahBot()) {
                 DataSaham.simpan(this@AsetActivity)
                 tampilkan()
             }
@@ -121,12 +129,14 @@ class AsetActivity : AppCompatActivity() {
         tvHargaBumi = findViewById(R.id.tvHargaBumi)
         tvPerubahanBumi = findViewById(R.id.tvPerubahanBumi)
         tvPunyaBumi = findViewById(R.id.tvPunyaBumi)
-        tvRiwayat = findViewById(R.id.tvRiwayat)
 
         findViewById<View>(R.id.barisBbca).setOnClickListener { bukaSaham("BBCA") }
         findViewById<View>(R.id.barisBumi).setOnClickListener { bukaSaham("BUMI") }
         btnPinjam.setOnClickListener {
             startActivity(Intent(this, PinjamanActivity::class.java))
+        }
+        findViewById<MaterialButton>(R.id.btnPeringkat).setOnClickListener {
+            startActivity(Intent(this, PeringkatActivity::class.java))
         }
         btnBayarAngsuran.setOnClickListener {
             val hasil = DataSaham.bayarAngsuranManual(this)
@@ -200,29 +210,6 @@ class AsetActivity : AppCompatActivity() {
 
         tampilkanSaham(DataSaham.bbca, tvHargaBbca, tvPerubahanBbca, tvPunyaBbca)
         tampilkanSaham(DataSaham.bumi, tvHargaBumi, tvPerubahanBumi, tvPunyaBumi)
-
-        tvRiwayat.text = if (DataSaham.riwayat.isEmpty()) {
-            "Belum ada transaksi"
-        } else {
-            DataSaham.riwayat.split(";").joinToString("\n") { entri ->
-                val b = entri.split("|")
-                when {
-                    b.size == 5 -> {
-                        val hargaFmt = b[3].toIntOrNull()?.let {
-                            formatAngka.format(it)
-                        } ?: b[3]
-                        "${b[0]} ${b[1]} ${b[2]} lot @ $hargaFmt — ${b[4]}"
-                    }
-                    b.size == 4 -> { // format lama (tanpa kode saham)
-                        val hargaFmt = b[2].toIntOrNull()?.let {
-                            formatAngka.format(it)
-                        } ?: b[2]
-                        "${b[0]} ${b[1]} lot @ $hargaFmt — ${b[3]}"
-                    }
-                    else -> entri
-                }
-            }
-        }
     }
 
     private fun tampilkanSaham(
@@ -280,8 +267,8 @@ class AsetActivity : AppCompatActivity() {
             .setTitle("Reset Portofolio?")
             .setMessage(
                 "Saldo kembali ke Rp 100.000.000, kepemilikan semua " +
-                    "saham dikosongkan, dan riwayat transaksi dihapus. " +
-                    "Keadaan pasar tidak berubah."
+                    "saham dikosongkan, dan semua bot kembali ke modal " +
+                    "awalnya. Keadaan pasar tidak berubah."
             )
             .setNegativeButton("Batal", null)
             .setPositiveButton("Reset") { _, _ ->

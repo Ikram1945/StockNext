@@ -382,25 +382,15 @@
             android:textColor="#FFFFFF"
             app:strokeColor="#8A94A6" />
 
-        <!-- Riwayat transaksi -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="22dp"
-            android:text="Riwayat Transaksi"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvRiwayat"
+        <!-- Peringkat kekayaan -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnPeringkat"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:lineSpacingMultiplier="1.5"
-            android:text="Belum ada transaksi"
-            android:textColor="#C7CEDA"
-            android:textSize="13sp" />
+            android:layout_height="48dp"
+            android:layout_marginTop="14dp"
+            android:backgroundTint="#E8C33D"
+            android:text="🏆 Peringkat Kekayaan"
+            android:textColor="#2A2000" />
 
     </LinearLayout>
 </ScrollView>

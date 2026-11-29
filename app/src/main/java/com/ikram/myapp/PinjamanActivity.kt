@@ -54,9 +54,16 @@ class PinjamanActivity : AppCompatActivity() {
     private val oranye = Color.parseColor("#E8863D")
     private val abu = Color.parseColor("#8A94A6")
 
-    /** Jam angsuran selama halaman bank tampil. */
+    /** Mesin pasar + jam angsuran selama halaman bank tampil:
+     *  harga kedua saham dan bot tetap berjalan di sini juga. */
     private val jamPinjaman = object : Runnable {
         override fun run() {
+            var berubah = false
+            for (s in DataSaham.semua) {
+                if (DataSaham.gerakkanHarga(s)) berubah = true
+            }
+            if (DataSaham.langkahBot()) berubah = true
+            if (berubah) DataSaham.simpan(this@PinjamanActivity)
             val kejadian = DataSaham.prosesDetik(this@PinjamanActivity, 1.5)
             if (kejadian != null) {
                 Toast.makeText(this@PinjamanActivity, kejadian, Toast.LENGTH_LONG)

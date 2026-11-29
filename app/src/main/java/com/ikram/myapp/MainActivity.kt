@@ -82,6 +82,13 @@ class MainActivity : AppCompatActivity() {
                 perbaruiHarga()
                 perbaruiPortofolio()
             }
+            // Bot ikut bertransaksi di kedua saham; arus order
+            // mereka bisa mendorong harga saham yang sedang dibuka.
+            if (DataSaham.langkahBot()) {
+                DataSaham.simpan(this@MainActivity)
+                perbaruiHarga()
+                perbaruiPortofolio()
+            }
             // Jam pinjaman bank ikut berjalan di halaman ini.
             val kejadian = DataSaham.prosesDetik(this@MainActivity, 1.5)
             if (kejadian != null) {
@@ -311,7 +318,6 @@ class MainActivity : AppCompatActivity() {
                 (lembarLama + lembarBaru)
             s.lot += jumlahLot
             DataSaham.saldo -= biaya
-            DataSaham.tambahRiwayat("BELI", s.kode, jumlahLot, hargaBeli)
             DataSaham.simpan(this)
             perbaruiPortofolio()
         }
@@ -343,7 +349,6 @@ class MainActivity : AppCompatActivity() {
             s.lot -= jumlahLot
             DataSaham.saldo += hasil
             if (s.lot == 0) s.hargaRata = 0.0
-            DataSaham.tambahRiwayat("JUAL", s.kode, jumlahLot, hargaJual)
             DataSaham.simpan(this)
             perbaruiPortofolio()
         }

@@ -47,6 +47,27 @@ class SahamState(
     var kuatBerita: Int = 0
 )
 
+/**
+ * Keadaan satu bot pedagang: peserta pasar buatan yang ikut
+ * membeli dan menjual saham yang sama dengan pengguna, dengan
+ * modal dan gaya berdagang sendiri. Kepemilikan disimpan per
+ * indeks saham (0 = BBCA, 1 = BUMI, sejajar DataSaham.semua).
+ * Arus order bot ikut mendorong harga — pasar dihuni bersama.
+ */
+class BotState(
+    val nama: String,
+    val gaya: Int,
+    val saldoAwal: Long,
+    var saldo: Long,
+    val lot: IntArray = IntArray(2),
+    val hargaRata: DoubleArray = DoubleArray(2),
+    /** Langkah istirahat per saham sesudah bertransaksi: bot
+     *  tidak boleh langsung membeli/menjual saham yang sama lagi.
+     *  Tanpa ini, bot value memanen ayunan harga ARA<->ARB secara
+     *  mekanis dan kekayaannya meledak tidak masuk akal. */
+    val dingin: IntArray = IntArray(2)
+)
+
 object DataSaham {
 
     private const val PREF = "saham"
@@ -110,9 +131,6 @@ object DataSaham {
     private val formatAngka = NumberFormat.getIntegerInstance(Locale("in", "ID"))
     private fun rp(v: Long): String = "Rp " + formatAngka.format(v)
 
-    /** Riwayat: entri dipisah ';', format JENIS|KODE|LOT|HARGA|WAKTU. */
-    var riwayat: String = ""
-
     /** Cap waktu (epoch milidetik) keadaan ini terakhir disimpan.
      *  Inilah jantung mekanisme waktu kalender: saat aplikasi
      *  dibuka lagi, selisih waktu sejak cap ini = lamanya pasar
@@ -137,6 +155,37 @@ object DataSaham {
     val semua: List<SahamState> get() = listOf(bbca, bumi)
 
     fun dari(kode: String?): SahamState = if (kode == "BUMI") bumi else bbca
+
+    // ===== Bot pedagang & papan peringkat =====
+    // Sembilan bot berdagang di pasar yang sama dengan pengguna:
+    // modal berbeda, gaya berbeda. Pengguna mulai dengan
+    // Rp 100 juta — di tengah papan: lima bot lebih kaya,
+    // empat lebih miskin. Peringkat dihitung dari kekayaan bersih
+    // (tunai + nilai saham; untuk pengguna dikurangi utang bank).
+
+    const val GAYA_ACAK = 0
+    const val GAYA_MOMENTUM = 1
+    const val GAYA_VALUE = 2
+    const val GAYA_KONSERVATIF = 3
+
+    fun labelGaya(gaya: Int): String = when (gaya) {
+        GAYA_MOMENTUM -> "Pemburu momentum"
+        GAYA_VALUE -> "Pemburu murah (value)"
+        GAYA_KONSERVATIF -> "Konservatif"
+        else -> "Acak / ikut perasaan"
+    }
+
+    val bots: List<BotState> = listOf(
+        BotState("Whale_Andi", GAYA_VALUE, 500_000_000L, 500_000_000L),
+        BotState("BandarSakti", GAYA_MOMENTUM, 350_000_000L, 350_000_000L),
+        BotState("DewaSaham", GAYA_MOMENTUM, 250_000_000L, 250_000_000L),
+        BotState("HodlerLama", GAYA_KONSERVATIF, 200_000_000L, 200_000_000L),
+        BotState("Bu Sari", GAYA_VALUE, 150_000_000L, 150_000_000L),
+        BotState("Scalper_99", GAYA_MOMENTUM, 80_000_000L, 80_000_000L),
+        BotState("Ibu RT", GAYA_KONSERVATIF, 60_000_000L, 60_000_000L),
+        BotState("FOMO_Anak", GAYA_ACAK, 50_000_000L, 50_000_000L),
+        BotState("Pemula123", GAYA_ACAK, 25_000_000L, 25_000_000L)
+    )
 
     fun totalNilaiSaham(): Long = semua.sumOf { it.lot * 100L * it.harga }
 
@@ -412,6 +461,210 @@ object DataSaham {
         return true
     }
 
+    // ===== Mesin perdagangan bot =====
+
+    /** Istirahat bot sesudah satu transaksi di satu saham:
+     *  120 langkah = sekitar 3 menit waktu aplikasi. */
+    private const val ISTIRAHAT_BOT = 120
+
+    /** Peluang seorang bot bertindak pada satu saham dalam satu
+     *  langkah (1,5 detik), menurut gayanya. */
+    private fun peluangAksiBot(gaya: Int): Double = when (gaya) {
+        GAYA_MOMENTUM -> 0.10
+        GAYA_ACAK -> 0.08
+        GAYA_VALUE -> 0.06
+        else -> 0.04 // konservatif: jarang bergerak
+    }
+
+    /** Mendorong harga sejumlah fraksi karena arus order, tetap
+     *  di dalam pita ARA/ARB hari berjalan. True bila bergerak. */
+    private fun dorongHarga(s: SahamState, fraksiLangkah: Int): Boolean {
+        var baru = s.harga + fraksiLangkah * fraksi(s.harga)
+        val batasBawah = s.prevClose * 80 / 100
+        val batasAtas = s.prevClose * 120 / 100
+        baru = baru.coerceIn(batasBawah, batasAtas)
+        val f = fraksi(baru)
+        baru = (baru / f) * f
+        if (baru == s.harga) return false
+        s.harga = baru
+        if (s.harga > s.high) s.high = s.harga
+        if (s.harga < s.low) s.low = s.harga
+        return true
+    }
+
+    /** Keputusan satu bot pada satu saham dalam satu langkah.
+     *  Mengembalikan arus lot bersih: positif = beli, negatif =
+     *  jual, 0 = diam. `langkah` > 1 saat simulasi mengejar waktu:
+     *  peluang digabung dan ukuran beli diperbesar sebatas wajar,
+     *  mewakili banyak kesempatan yang terlewat. */
+    private fun aksiBot(b: BotState, idx: Int, s: SahamState, langkah: Int): Int {
+        // Masa istirahat sesudah transaksi terakhir di saham ini.
+        if (b.dingin[idx] > 0) {
+            b.dingin[idx] = maxOf(0, b.dingin[idx] - langkah)
+            if (b.dingin[idx] > 0) return 0
+        }
+        val peluang = 1.0 - (1.0 - peluangAksiBot(b.gaya)).pow(langkah)
+        if (Random.nextDouble() >= peluang) return 0
+
+        val dimiliki = b.lot[idx]
+        val perubahan = (s.harga - s.prevClose) * 100.0 / s.prevClose
+        val plPersen = if (dimiliki > 0 && b.hargaRata[idx] > 0)
+            (s.harga - b.hargaRata[idx]) * 100.0 / b.hargaRata[idx]
+        else 0.0
+
+        // Keinginan beli/jual menurut gaya berdagang bot ini.
+        var skorBeli = 0.0
+        var skorJual = 0.0
+        when (b.gaya) {
+            GAYA_MOMENTUM -> {
+                skorBeli = s.momentum * 1.5 + perubahan * 0.4 +
+                    (if (s.fase == FASE_PUMP) 3.0 else 0.0) +
+                    (if (s.sisaBerita > 0) s.sentimenBerita * 2.0 else 0.0)
+                skorJual = -s.momentum * 1.5 +
+                    (if (plPersen > 12.0) 2.5 else 0.0) +
+                    (if (s.fase == FASE_DUMP) 3.0 else 0.0)
+            }
+            GAYA_VALUE -> {
+                skorBeli = -perubahan * 0.8 +
+                    (if (plPersen < -8.0) 2.0 else 0.0)
+                skorJual = if (plPersen > 18.0) 3.0 else -1.0
+            }
+            GAYA_KONSERVATIF -> {
+                skorBeli = 0.8 +
+                    (if (s.kode == "BBCA") 1.0 else 0.0) -
+                    perubahan * 0.3
+                skorJual = if (plPersen > 25.0) 2.0 else -1.5
+            }
+            else -> { // GAYA_ACAK
+                skorBeli = Random.nextDouble(-2.0, 3.0)
+                skorJual = Random.nextDouble(-2.0, 3.0)
+            }
+        }
+
+        val hargaLot = s.harga.toLong() * 100L
+        if (hargaLot <= 0) return 0
+
+        if (skorBeli > 1.5 && skorBeli >= skorJual && b.saldo >= hargaLot) {
+            val bagian = when (b.gaya) {
+                GAYA_MOMENTUM -> 0.20
+                GAYA_VALUE -> 0.18
+                GAYA_KONSERVATIF -> 0.10
+                else -> 0.15
+            }
+            var lotBeli = (b.saldo * bagian / hargaLot).toInt()
+            if (langkah > 1) lotBeli *= minOf(langkah, 8)
+            lotBeli = minOf(lotBeli, (b.saldo / hargaLot).toInt())
+            if (lotBeli <= 0) return 0
+            val lembarLama = dimiliki * 100L
+            val lembarBaru = lotBeli * 100L
+            b.hargaRata[idx] = if (dimiliki == 0) s.harga.toDouble()
+            else (b.hargaRata[idx] * lembarLama + s.harga * lembarBaru) /
+                (lembarLama + lembarBaru)
+            b.lot[idx] += lotBeli
+            b.saldo -= hargaLot * lotBeli
+            b.dingin[idx] = ISTIRAHAT_BOT
+            return lotBeli
+        }
+
+        if (skorJual > 1.5 && dimiliki > 0) {
+            val bagianJual = when (b.gaya) {
+                GAYA_MOMENTUM -> 0.6
+                GAYA_VALUE -> 0.5
+                GAYA_KONSERVATIF -> 0.35
+                else -> 0.5
+            }
+            var lotJual = (dimiliki * bagianJual).toInt()
+            if (lotJual <= 0) lotJual = 1
+            lotJual = minOf(lotJual, dimiliki)
+            b.lot[idx] -= lotJual
+            b.saldo += hargaLot * lotJual
+            if (b.lot[idx] == 0) b.hargaRata[idx] = 0.0
+            b.dingin[idx] = ISTIRAHAT_BOT
+            return -lotJual
+        }
+        return 0
+    }
+
+    /** Satu langkah perdagangan semua bot di semua saham, lalu
+     *  arus order bersihnya mendorong harga — seperti bursa
+     *  sungguhan, keramaian beli mengangkat harga dan keramaian
+     *  jual menekannya (tiap 100 lot bersih = 1 fraksi, maks 3).
+     *  True bila ada transaksi atau harga yang terdorong. */
+    fun langkahBot(langkah: Int = 1): Boolean {
+        var adaGerakan = false
+        for ((idx, s) in semua.withIndex()) {
+            var arusBersih = 0
+            for (b in bots) {
+                val arus = aksiBot(b, idx, s, langkah)
+                if (arus != 0) {
+                    arusBersih += arus
+                    adaGerakan = true
+                }
+            }
+            if (arusBersih != 0) {
+                val dorong = (arusBersih / 100).coerceIn(-3, 3)
+                if (dorong != 0 && dorongHarga(s, dorong)) {
+                    adaGerakan = true
+                }
+            }
+        }
+        return adaGerakan
+    }
+
+    // ===== Papan peringkat =====
+
+    /** Kekayaan bersih satu bot: tunai + nilai saham saat ini. */
+    fun kekayaanBot(b: BotState): Long {
+        var total = b.saldo
+        for ((idx, s) in semua.withIndex()) {
+            total += b.lot[idx] * 100L * s.harga
+        }
+        return total
+    }
+
+    /** Satu baris papan peringkat. */
+    class PesertaPeringkat(
+        val nama: String,
+        val pemain: Boolean,
+        val keterangan: String,
+        val kekayaan: Long,
+        val tunai: Long,
+        val nilaiSaham: Long,
+        val plBerjalan: Long
+    )
+
+    /** Papan peringkat: pengguna + semua bot, terkaya di atas.
+     *  Kekayaan pengguna dikurangi utang bank yang masih berjalan,
+     *  supaya uang pinjaman tidak menyamar jadi kekayaan. */
+    fun peringkat(): List<PesertaPeringkat> {
+        val daftar = mutableListOf<PesertaPeringkat>()
+        daftar.add(
+            PesertaPeringkat(
+                "Kamu", true, "Pemain",
+                saldo + totalNilaiSaham() - sisaUtang,
+                saldo, totalNilaiSaham(), plBerjalan()
+            )
+        )
+        for (b in bots) {
+            var nilai = 0L
+            var pl = 0L
+            for ((idx, s) in semua.withIndex()) {
+                if (b.lot[idx] > 0) {
+                    nilai += b.lot[idx] * 100L * s.harga
+                    pl += ((s.harga - b.hargaRata[idx]) *
+                        b.lot[idx] * 100).toLong()
+                }
+            }
+            daftar.add(
+                PesertaPeringkat(
+                    b.nama, false, labelGaya(b.gaya),
+                    b.saldo + nilai, b.saldo, nilai, pl
+                )
+            )
+        }
+        return daftar.sortedByDescending { it.kekayaan }
+    }
+
     // ===== Simpan / muat =====
 
     fun muat(c: Context) {
@@ -427,7 +680,6 @@ object DataSaham {
         tunggakan = p.getInt("tunggakan", 0)
         detikKeAngsuran = p.getFloat("detikKeAngsuran", 0f).toDouble()
         bungaPinjaman = p.getFloat("bungaPinjaman", 0f).toDouble()
-        riwayat = p.getString("riwayat", "") ?: ""
         terakhirAktif = p.getLong("terakhirAktif", 0L)
         laporanPulang = p.getString("laporanPulang", "") ?: ""
 
@@ -461,6 +713,15 @@ object DataSaham {
             s.kuatBerita = p.getInt(k + "kuatBerita", 0)
             if (hariBaru && !perluKejar) gulungHari(s)
         }
+        for ((i, b) in bots.withIndex()) {
+            b.saldo = p.getLong("bot${i}_saldo", b.saldoAwal)
+            for ((idx, s) in semua.withIndex()) {
+                b.lot[idx] = p.getInt("bot${i}_${s.kode}_lot", 0)
+                b.hargaRata[idx] =
+                    p.getFloat("bot${i}_${s.kode}_rata", 0f).toDouble()
+                b.dingin[idx] = p.getInt("bot${i}_${s.kode}_dingin", 0)
+            }
+        }
         if (perluKejar) kejarWaktu(c)
     }
 
@@ -478,7 +739,6 @@ object DataSaham {
         e.putInt("tunggakan", tunggakan)
         e.putFloat("detikKeAngsuran", detikKeAngsuran.toFloat())
         e.putFloat("bungaPinjaman", bungaPinjaman.toFloat())
-        e.putString("riwayat", riwayat)
         e.putString("tanggal", hariIni)
         // Setiap penyimpanan memperbarui cap waktu: dari sinilah
         // kejarWaktu() nanti tahu sudah berapa lama pengguna pergi.
@@ -504,6 +764,17 @@ object DataSaham {
             e.putInt(k + "sisaBerita", s.sisaBerita)
             e.putInt(k + "sentimenBerita", s.sentimenBerita)
             e.putInt(k + "kuatBerita", s.kuatBerita)
+        }
+        for ((i, b) in bots.withIndex()) {
+            e.putLong("bot${i}_saldo", b.saldo)
+            for ((idx, s) in semua.withIndex()) {
+                e.putInt("bot${i}_${s.kode}_lot", b.lot[idx])
+                e.putFloat(
+                    "bot${i}_${s.kode}_rata",
+                    b.hargaRata[idx].toFloat()
+                )
+                e.putInt("bot${i}_${s.kode}_dingin", b.dingin[idx])
+            }
         }
         e.apply()
     }
@@ -670,6 +941,8 @@ object DataSaham {
                     beritaTerakhir[s.kode] = s.berita
                 }
             }
+            // Bot ikut bertransaksi selama pengguna pergi.
+            langkahBot(langkah)
             i++
         }
 
@@ -715,17 +988,8 @@ object DataSaham {
         return isi
     }
 
-    fun tambahRiwayat(jenis: String, kode: String, lot: Int, harga: Int) {
-        val waktu = SimpleDateFormat("dd MMM HH:mm", Locale("in", "ID")).format(Date())
-        val entri = "$jenis|$kode|$lot|$harga|$waktu"
-        val daftar = if (riwayat.isEmpty()) mutableListOf()
-        else riwayat.split(";").toMutableList()
-        daftar.add(0, entri)
-        while (daftar.size > 50) daftar.removeAt(daftar.lastIndex)
-        riwayat = daftar.joinToString(";")
-    }
-
-    /** Portofolio kembali ke awal; keadaan pasar tidak diubah. */
+    /** Portofolio dan semua bot kembali ke awal; keadaan pasar
+     *  tidak diubah. */
     fun reset(c: Context) {
         saldo = 100_000_000L
         realizedPl = 0L
@@ -742,7 +1006,11 @@ object DataSaham {
             s.lot = 0
             s.hargaRata = 0.0
         }
-        riwayat = ""
+        for (b in bots) {
+            b.saldo = b.saldoAwal
+            b.lot.fill(0)
+            b.hargaRata.fill(0.0)
+        }
         laporanPulang = ""
         simpan(c)
     }
