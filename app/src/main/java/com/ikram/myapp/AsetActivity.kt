@@ -20,7 +20,7 @@ import kotlin.math.abs
  * aset, daftar saham yang bisa dipilih (BBCA & BUMI), pinjaman
  * bank, peringkat kekayaan, dan reset.
  *
- * Dua puluh bot ikut bertransaksi di pasar yang sama; arus order
+ * Seratus bot ikut bertransaksi di pasar yang sama; arus order
  * mereka ikut menggerakkan harga (DataSaham.langkahBot).
  *
  * Harga kedua saham ikut bergerak di halaman ini juga, supaya

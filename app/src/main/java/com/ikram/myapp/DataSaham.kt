@@ -205,7 +205,7 @@ object DataSaham {
     fun dari(kode: String?): SahamState = if (kode == "BUMI") bumi else bbca
 
     // ===== Bot pedagang & papan peringkat =====
-    // Dua puluh bot berdagang di pasar yang sama dengan pengguna.
+    // Seratus bot berdagang di pasar yang sama dengan pengguna.
     // Sejak rombakan sistem pencocokan, bot bertransaksi SATU
     // SAMA LAIN (uang berpindah antar peserta) dan bot yang
     // bangkrut digantikan pendatang baru — lihat blok
@@ -229,10 +229,11 @@ object DataSaham {
         else -> "Acak / ikut perasaan"
     }
 
-    /** Susunan awal 20 bot: nama, gaya, modal. Indeks
-     *  daftar ini adalah kunci penyimpanan keadaan bot dan
-     *  TIDAK boleh berubah urutannya. */
-    private val ROSTER_AWAL: List<Triple<String, Int, Long>> = listOf(
+    /** 20 bot inti: tokoh dengan nama dan modal pilihan.
+     *  Indeks daftar gabungan (inti + tambahan) adalah kunci
+     *  penyimpanan keadaan bot dan TIDAK boleh berubah
+     *  urutannya. */
+    private val ROSTER_INTI: List<Triple<String, Int, Long>> = listOf(
         Triple("Whale_Andi", GAYA_VALUE, 500_000_000L),
         Triple("BandarSakti", GAYA_MOMENTUM, 350_000_000L),
         Triple("DewaSaham", GAYA_MOMENTUM, 250_000_000L),
@@ -254,6 +255,45 @@ object DataSaham {
         Triple("SiKecil", GAYA_VALUE, 30_000_000L),
         Triple("AnakBaru", GAYA_ACAK, 15_000_000L)
     )
+
+    /** 80 bot tambahan yang dibangkitkan dari pola nama
+     *  (10 awalan x 8 akhiran), modal berpola selang-seling
+     *  besar-kecil (per 10 bot: 5 di atas Rp 100 juta, 5 di
+     *  bawahnya) dan gaya berputar — selalu sama persis di
+     *  setiap pemasangan, jadi indeksnya stabil untuk
+     *  penyimpanan dan berkas tidak membengkak oleh 100
+     *  baris daftar manual. */
+    private fun rosterTambahan(): List<Triple<String, Int, Long>> {
+        val depan = listOf(
+            "Trader", "Bos", "Om", "Tante", "Bang",
+            "Mbak", "Pak", "Bu", "Kakek", "Neng"
+        )
+        val belakang = listOf(
+            "Cuan", "Saham", "Pasar", "Untung",
+            "Rugi", "Santuy", "Kaya", "Modal"
+        )
+        val modalPola = longArrayOf(
+            480, 45, 250, 80, 130, 25, 320, 60, 170, 35
+        )
+        val hasil = mutableListOf<Triple<String, Int, Long>>()
+        for (b in belakang) {
+            for (d in depan) {
+                val k = hasil.size
+                hasil.add(
+                    Triple(
+                        d + b,
+                        (k * 7 + 3) % 4,
+                        modalPola[k % modalPola.size] * 1_000_000L
+                    )
+                )
+            }
+        }
+        return hasil
+    }
+
+    /** Susunan awal 100 bot: 20 inti + 80 tambahan. */
+    private val ROSTER_AWAL: List<Triple<String, Int, Long>> =
+        ROSTER_INTI + rosterTambahan()
 
     val bots: List<BotState> = ROSTER_AWAL.map {
         BotState(it.first, it.second, it.third, it.third)
@@ -502,6 +542,10 @@ object DataSaham {
      *  menjual di puncak yang sama berulang-ulang sampai kaya
      *  tidak masuk akal. */
     private const val ISTIRAHAT_BOT = 25
+
+    /** Bot yang mengambil keputusan penuh per langkah
+     *  (bergiliran) — lihat langkahBot. */
+    private const val AKTIF_PER_LANGKAH = 30
     private const val ISTIRAHAT_JUAL = 75
 
     /** Biaya transaksi bot (broker + pajak): 0,25% per sisi,
@@ -511,10 +555,10 @@ object DataSaham {
     /** Peluang seorang bot bertindak pada satu saham dalam satu
      *  langkah (1,5 detik), menurut gayanya. */
     private fun peluangAksiBot(gaya: Int): Double = when (gaya) {
-        GAYA_MOMENTUM -> 0.30
-        GAYA_ACAK -> 0.26
-        GAYA_VALUE -> 0.22
-        else -> 0.16 // konservatif: paling pelan, tetap bergerak
+        GAYA_MOMENTUM -> 0.38
+        GAYA_ACAK -> 0.34
+        GAYA_VALUE -> 0.30
+        else -> 0.24 // konservatif: paling pelan, tetap bergerak
     }
 
     /** Mendorong harga sejumlah fraksi karena arus order, tetap
@@ -612,23 +656,90 @@ object DataSaham {
         }
     }
 
-    /** Keputusan satu bot pada satu saham dalam satu langkah:
-     *  mengembalikan NIAT transaksinya (belum dieksekusi — uang
-     *  dan saham berpindah di cocokkanPesanan). Null = diam.
-     *  `langkah` > 1 saat simulasi mengejar waktu: peluang
-     *  digabung dan ukuran beli diperbesar sebatas wajar.
-     *
-     *  Bot berpikir seperti pedagang sungguhan yang mengejar
-     *  kekayaan:
-     *  1. MANAJEMEN RISIKO lebih dulu (diperiksa tiap langkah,
-     *     mendahului masa istirahat): cut loss membatasi luka,
-     *     take profit mengunci untung, trailing stop menjaga
-     *     untung dari puncak harga.
-     *  2. MENTAL KEJAR KEKAYAAN: dibandingkan dengan kekayaan
-     *     pemimpin pasar (`kayaPemimpin`) — tertinggal jauh
-     *     membuat bot berani lebih besar dan membiarkan untung
-     *     berlari; hampir menyalip membuat bot cepat mengamankan.
-     *  3. Baru kemudian keputusan biasa menurut gayanya. */
+    /** Rasio kekayaan bot terhadap pemimpin pasar (1,0 =
+     *  setara pemimpin). Bahan mental mengejar kekayaan. */
+    private fun rasioKekayaan(b: BotState, kayaPemimpin: Long): Double =
+        if (kayaPemimpin > 0) kekayaanBot(b).toDouble() / kayaPemimpin
+        else 1.0
+
+    /** Manajemen risiko satu bot pada satu saham: cut loss,
+     *  take profit, trailing stop. Berjalan untuk SEMUA bot di
+     *  SEMUA langkah — risiko tidak pernah tidur, walau bot
+     *  sedang tidak kebagian giliran berdagang penuh. Null =
+     *  tidak ada keadaan yang memaksa keluar. */
+    private fun niatRisiko(
+        b: BotState, idx: Int, s: SahamState, kayaPemimpin: Long
+    ): PesananBot? {
+        val dimiliki = b.lot[idx]
+        if (dimiliki <= 0 || b.hargaRata[idx] <= 0) return null
+        if (s.harga <= 0) return null
+        val plPersen =
+            (s.harga - b.hargaRata[idx]) * 100.0 / b.hargaRata[idx]
+        val rasio = rasioKekayaan(b, kayaPemimpin)
+        val geserUntung = when {
+            rasio < 0.5 -> 6.0   // mengejar: biarkan untung berlari
+            rasio > 0.85 -> -4.0 // di depan: cepat amankan untung
+            else -> 0.0
+        }
+        val ambangRugi = when (b.gaya) {
+            GAYA_MOMENTUM -> -6.0
+            GAYA_VALUE -> -12.0
+            GAYA_KONSERVATIF -> -5.0
+            else -> -8.0
+        }
+        val ambangUntung = (when (b.gaya) {
+            GAYA_MOMENTUM -> 10.0
+            GAYA_VALUE -> 16.0
+            GAYA_KONSERVATIF -> 12.0
+            else -> 12.0
+        }) + geserUntung
+        var bagianKeluar = 0.0
+        when {
+            // CUT LOSS: luka kecil lebih baik daripada luka
+            // besar. Boleh kapan pun, bahkan saat istirahat.
+            plPersen <= ambangRugi ->
+                bagianKeluar = if (b.gaya == GAYA_VALUE) 0.7 else 1.0
+            // Keluar untung biasa menghormati istirahat.
+            b.dingin[idx] > 0 -> bagianKeluar = 0.0
+            // TAKE PROFIT BESAR: untung dua kali target.
+            plPersen >= ambangUntung * 2 -> bagianKeluar = 0.9
+            // TAKE PROFIT: untung mencapai target.
+            plPersen >= ambangUntung -> bagianKeluar = 0.6
+            // TRAILING STOP: dari puncak turun 7% selagi untung.
+            b.hargaPuncak[idx] > 0 && plPersen > 6.0 &&
+                s.harga <= b.hargaPuncak[idx] * 0.93 ->
+                bagianKeluar = 0.6
+        }
+        if (bagianKeluar <= 0.0) return null
+        var lotJual = (dimiliki * bagianKeluar).toInt()
+        if (lotJual <= 0) lotJual = 1
+        return PesananBot(b, false, minOf(lotJual, dimiliki))
+    }
+
+    /** Giliran darurat bot yang tidak aktif langkah ini:
+     *  jam istirahatnya tetap berjalan dan manajemen
+     *  risikonya tetap diperiksa — hanya keputusan dagang
+     *  biasanya yang menunggu giliran. */
+    private fun niatDarurat(
+        b: BotState, idx: Int, s: SahamState, langkah: Int,
+        kayaPemimpin: Long
+    ): PesananBot? {
+        if (b.dingin[idx] > 0) {
+            b.dingin[idx] = maxOf(0, b.dingin[idx] - langkah)
+        }
+        return niatRisiko(b, idx, s, kayaPemimpin)
+    }
+
+    /** Keputusan penuh satu bot pada satu saham dalam satu
+     *  langkah: mengembalikan NIAT transaksinya (belum
+     *  dieksekusi — uang dan saham berpindah di
+     *  cocokkanPesanan). Null = diam. Hanya dipanggil untuk
+     *  bot yang kebagian giliran aktif langkah ini; bot lain
+     *  cukup lewat niatDarurat. `langkah` > 1 saat simulasi
+     *  mengejar waktu: peluang digabung dan ukuran beli
+     *  diperbesar sebatas wajar. Urutan berpikir: manajemen
+     *  risiko lebih dulu (niatRisiko), lalu mental mengejar
+     *  kekayaan, lalu keputusan biasa menurut gayanya. */
     private fun niatBot(
         b: BotState, idx: Int, s: SahamState, langkah: Int,
         kayaPemimpin: Long
@@ -642,62 +753,15 @@ object DataSaham {
 
         // --- Mental mengejar kekayaan ---
         val kayaSaya = kekayaanBot(b)
-        val rasio = if (kayaPemimpin > 0)
-            kayaSaya.toDouble() / kayaPemimpin else 1.0
+        val rasio = rasioKekayaan(b, kayaPemimpin)
         val faktorBerani = when {
             rasio < 0.5 -> 1.5
             rasio < 0.8 -> 1.2
             else -> 1.0
         }
-        val geserUntung = when {
-            rasio < 0.5 -> 6.0   // mengejar: biarkan untung berlari
-            rasio > 0.85 -> -4.0 // di depan: cepat amankan untung
-            else -> 0.0
-        }
 
-        // --- 1. Manajemen risiko: amankan untung, batasi rugi ---
-        if (dimiliki > 0) {
-            val ambangRugi = when (b.gaya) {
-                GAYA_MOMENTUM -> -6.0
-                GAYA_VALUE -> -12.0
-                GAYA_KONSERVATIF -> -5.0
-                else -> -8.0
-            }
-            val ambangUntung = (when (b.gaya) {
-                GAYA_MOMENTUM -> 10.0
-                GAYA_VALUE -> 16.0
-                GAYA_KONSERVATIF -> 12.0
-                else -> 12.0
-            }) + geserUntung
-            val potongRugi = plPersen <= ambangRugi
-            var bagianKeluar = 0.0
-            when {
-                // CUT LOSS: keluar — luka kecil lebih baik
-                // daripada luka besar. Boleh kapan pun, bahkan
-                // di tengah masa istirahat.
-                potongRugi ->
-                    bagianKeluar = if (b.gaya == GAYA_VALUE) 0.7 else 1.0
-                // Keluar untung/rugi biasa menghormati istirahat.
-                b.dingin[idx] > 0 -> bagianKeluar = 0.0
-                // TAKE PROFIT BESAR: untung dua kali target ->
-                // jual hampir semua, kunci hasilnya.
-                plPersen >= ambangUntung * 2 -> bagianKeluar = 0.9
-                // TAKE PROFIT: untung mencapai target -> kunci
-                // sebagian, sisanya biarkan berlari.
-                plPersen >= ambangUntung -> bagianKeluar = 0.6
-                // TRAILING STOP: dari puncak sudah turun 7%
-                // selagi masih untung -> amankan sebelum menguap.
-                b.hargaPuncak[idx] > 0 && plPersen > 6.0 &&
-                    s.harga <= b.hargaPuncak[idx] * 0.93 ->
-                    bagianKeluar = 0.6
-            }
-            if (bagianKeluar > 0.0) {
-                var lotJual = (dimiliki * bagianKeluar).toInt()
-                if (lotJual <= 0) lotJual = 1
-                lotJual = minOf(lotJual, dimiliki)
-                return PesananBot(b, false, lotJual)
-            }
-        }
+        // --- 1. Manajemen risiko lebih dulu ---
+        niatRisiko(b, idx, s, kayaPemimpin)?.let { return it }
 
         // --- Masa istirahat & peluang bertindak ---
         if (b.dingin[idx] > 0) {
@@ -981,12 +1045,19 @@ object DataSaham {
         return ada
     }
 
-    /** Satu langkah perdagangan semua bot di semua saham: niat
-     *  tiap bot dikumpulkan per saham (urutan bot diacak supaya
-     *  adil), lalu dicocokkan satu sama lain — uang berputar
-     *  antar peserta, bukan melawan pasar hantu. Di akhir
-     *  langkah, bot yang habis dinyatakan bangkrut dan
-     *  digantikan pendatang baru. True bila ada perpindahan. */
+    /** Penunjuk giliran bot aktif (lihat langkahBot). */
+    private var giliranBot = 0
+
+    /** Satu langkah perdagangan pasar. KUNCI ANTI-BERAT untuk
+     *  100 bot: hanya AKTIF_PER_LANGKAH bot yang mengambil
+     *  keputusan penuh pada satu langkah, bergiliran mengitari
+     *  seluruh daftar — biaya per langkah tetap sama berapa
+     *  pun jumlah botnya. Bot yang tidak aktif tetap diperiksa
+     *  manajemen risikonya (niatDarurat), jadi tidak ada bot
+     *  yang berdarah tanpa cut loss hanya karena menunggu
+     *  giliran. Niat semua bot per saham lalu dicocokkan satu
+     *  sama lain (uang berputar antar peserta), dan di akhir
+     *  langkah bot yang habis digantikan pendatang baru. */
     fun langkahBot(langkah: Int = 1): Boolean {
         // Kekayaan pemimpin pasar saat ini (bisa pengguna sendiri):
         // patokan mental para bot untuk mengejar atau mengamankan.
@@ -995,6 +1066,12 @@ object DataSaham {
             val k = kekayaanBot(b)
             if (k > kayaPemimpin) kayaPemimpin = k
         }
+        val jumlahBot = bots.size
+        val aktif = HashSet<Int>()
+        for (i in 0 until minOf(AKTIF_PER_LANGKAH, jumlahBot)) {
+            aktif.add((giliranBot + i) % jumlahBot)
+        }
+        giliranBot = (giliranBot + AKTIF_PER_LANGKAH) % jumlahBot
         var adaGerakan = false
         for ((idx, s) in semua.withIndex()) {
             // Catat harga puncak tiap posisi bot yang dipegang.
@@ -1005,7 +1082,11 @@ object DataSaham {
             }
             val pesanan = mutableListOf<PesananBot>()
             for (bi in bots.indices.shuffled()) {
-                val niat = niatBot(bots[bi], idx, s, langkah, kayaPemimpin)
+                val niat = if (bi in aktif) {
+                    niatBot(bots[bi], idx, s, langkah, kayaPemimpin)
+                } else {
+                    niatDarurat(bots[bi], idx, s, langkah, kayaPemimpin)
+                }
                 if (niat != null) pesanan.add(niat)
             }
             if (pesanan.isNotEmpty() &&

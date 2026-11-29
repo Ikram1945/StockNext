@@ -16,7 +16,7 @@ import kotlin.math.abs
 
 /**
  * Halaman PERINGKAT KEKAYAAN: papan peringkat semua peserta
- * pasar — pengguna + dua puluh bot pedagang — diurutkan dari
+ * pasar — pengguna + seratus bot pedagang — diurutkan dari
  * kekayaan bersih terbesar (tunai + nilai saham; pengguna
  * dikurangi utang banknya).
  *
