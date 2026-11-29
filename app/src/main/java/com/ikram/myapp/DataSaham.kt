@@ -661,12 +661,15 @@ object DataSaham {
     /** Dampak order PEMAIN ke harga: pemain adalah bagian
      *  dari pasar, bukan penonton — belinya ikut mendorong
      *  harga naik, jualnya ikut menekan (tiap 50 lot = 1
-     *  fraksi, maks 3). lotBersih positif = beli, negatif =
-     *  jual. */
+     *  fraksi). Dampaknya PECAHAN dan menumpuk di penumpuk
+     *  tekanan yang sama dengan arus bot: order kecil di
+     *  bawah 50 lot tidak lagi menguap jadi nol — lima kali
+     *  beli 10 lot sama kuatnya dengan sekali beli 50 lot.
+     *  lotBersih positif = beli, negatif = jual. */
     fun dampakOrderPemain(s: SahamState, lotBersih: Int) {
         if (lotBersih == 0) return
-        val dorong = (lotBersih / 50).coerceIn(-3, 3)
-        if (dorong != 0) dorongHarga(s, dorong)
+        s.sisaTekanan += lotBersih / 50.0
+        terapkanTekanan(s)
     }
 
     // ===== Pencocokan order: uang berputar antar peserta =====
@@ -800,6 +803,7 @@ object DataSaham {
         b: BotState, idx: Int, s: SahamState, langkah: Int,
         kayaPemimpin: Long
     ): PesananBot? {
+        if (!aktifBot(b)) return null
         if (b.dingin[idx] > 0) {
             b.dingin[idx] = maxOf(0, b.dingin[idx] - langkah)
         }
@@ -820,6 +824,7 @@ object DataSaham {
         b: BotState, idx: Int, s: SahamState, langkah: Int,
         kayaPemimpin: Long
     ): PesananBot? {
+        if (!aktifBot(b)) return null
         val dimiliki = b.lot[idx]
         val hargaLot = s.harga.toLong() * 100L
         if (hargaLot <= 0) return null
@@ -1129,9 +1134,32 @@ object DataSaham {
      *  disita kembali ke kolam publik, dan posisinya digantikan
      *  pedagang baru bermodal segar. Pasar tidak pernah sepi —
      *  yang tumbang digantikan pendatang baru. */
+    /** Menambahkan satu baris kabar pasar (dialog di Aset). */
+    private fun tambahKabar(baris: String) {
+        kabarBot = if (kabarBot.isEmpty()) baris
+        else "$kabarBot\n\n$baris"
+    }
+
+    /** Dua urusan akhir langkah:
+     *  1) KEMATIAN: bot yang kekayaannya jatuh di bawah batas
+     *     hidupnya dinyatakan gugur — saham dan sisa uangnya
+     *     disita ke kolam, kegugurannya dicatat di riwayat,
+     *     dan SLOTNYA DIKOSONGKAN (tidak lagi berdagang,
+     *     tidak tampil di peringkat).
+     *  2) REKRUTMEN OLEH STOCKNEXT: slot kosong hanya diisi
+     *     bila kas akun StockNext (kumpulan biaya admin 3%)
+     *     mampu MEMBAYAR pendatang baru — dan yang didatangkan
+     *     adalah orang bermodal SEBESAR yang kasnya sanggup
+     *     bayar. Kas kurang dari harga termurah -> slot tetap
+     *     kosong dan pasar berjalan dengan peserta lebih
+     *     sedikit, sampai admin terkumpul lagi. Pengganti
+     *     TIDAK lagi gratis/otomatis seperti sistem lama:
+     *     uangnya berpindah dari kas StockNext, bukan muncul
+     *     dari ketiadaan. */
     private fun periksaBangkrut(): Boolean {
         var ada = false
         for (b in bots) {
+            if (!aktifBot(b)) continue
             val ambang = maxOf(7_500_000L, b.saldoAwal / 20)
             val kekayaanAkhir = kekayaanBot(b)
             if (kekayaanAkhir >= ambang) continue
@@ -1146,18 +1174,31 @@ object DataSaham {
             }
             // Sisa uang tunai bot yang bangkrut DISITA ke kolam
             // publik (dibagi rata ke kedua saham) — tidak ada
-            // rupiah yang lenyap dari sistem. Satu-satunya uang
-            // yang masuk dari luar hanyalah modal pendatang
-            // pengganti di bawah ini, dan itu diumumkan.
+            // rupiah yang lenyap dari sistem.
             val sisa = b.saldo
             if (sisa > 0) {
                 semua[0].poolUang += sisa - sisa / 2
                 semua[1].poolUang += sisa / 2
             }
-            // Abadikan kegugurannya di riwayat SEBELUM identitas
-            // bot ini digantikan pendatang baru.
+            // Abadikan kegugurannya di riwayat SEBELUM slotnya
+            // dikosongkan.
             catatGugur(b, kekayaanAkhir)
             val namaLama = b.nama
+            b.nama = ""
+            b.saldo = 0L
+            b.saldoAwal = 0L
+            tambahKabar(
+                "💥 $namaLama bangkrut dan keluar dari pasar. " +
+                    "Asetnya disita ke kolam publik; kegugurannya " +
+                    "tercatat di Riwayat Bot Gugur. Slotnya kosong " +
+                    "sampai StockNext mampu membayar pengganti."
+            )
+            ada = true
+        }
+        for (b in bots) {
+            if (aktifBot(b)) continue
+            val modal = MODAL_PENGGANTI
+                .filter { it <= saldoStockNext }.maxOrNull() ?: break
             val terpakai = bots.map { it.nama }.toSet()
             var namaBaru = NAMA_CADANGAN.firstOrNull { it !in terpakai }
             if (namaBaru == null) {
@@ -1165,15 +1206,17 @@ object DataSaham {
                     namaBaru = "Pendatang" + Random.nextInt(100, 1000)
                 } while (namaBaru in terpakai)
             }
+            saldoStockNext -= modal
             b.nama = namaBaru
             b.gaya = Random.nextInt(4)
-            b.saldoAwal = MODAL_PENGGANTI.random()
-            b.saldo = b.saldoAwal
-            val baris = "💥 $namaLama bangkrut dan keluar dari pasar. " +
-                "Posisinya digantikan $namaBaru (${labelGaya(b.gaya)}) " +
-                "dengan modal segar ${rp(b.saldoAwal)}."
-            kabarBot = if (kabarBot.isEmpty()) baris
-            else "$kabarBot\n\n$baris"
+            b.saldoAwal = modal
+            b.saldo = modal
+            tambahKabar(
+                "📣 StockNext membelanjakan ${rp(modal)} dari kas " +
+                    "adminnya untuk promosi: $namaBaru " +
+                    "(${labelGaya(b.gaya)}) masuk pasar mengisi " +
+                    "slot yang kosong."
+            )
             ada = true
         }
         return ada
@@ -1245,6 +1288,10 @@ object DataSaham {
     // ===== Papan peringkat =====
 
     /** Kekayaan bersih satu bot: tunai + nilai saham saat ini. */
+    /** Bot aktif = slotnya terisi pedagang (nama tidak
+     *  kosong). Slot kosong menunggu dibayari StockNext. */
+    private fun aktifBot(b: BotState): Boolean = b.nama.isNotEmpty()
+
     fun kekayaanBot(b: BotState): Long {
         var total = b.saldo
         for ((idx, s) in semua.withIndex()) {
@@ -1277,6 +1324,7 @@ object DataSaham {
             )
         )
         for (b in bots) {
+            if (!aktifBot(b)) continue
             var nilai = 0L
             var pl = 0L
             for ((idx, s) in semua.withIndex()) {

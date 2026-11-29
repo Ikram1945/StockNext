@@ -114,8 +114,9 @@ class PeringkatActivity : AppCompatActivity() {
         tvAkun.text = "🏛️ StockNext — akun resmi aplikasi " +
             "(bukan peserta, tidak berdagang)\n" +
             "Saldo ${teksRp(DataSaham.saldoStockNext)} • " +
-            "terkumpul dari biaya admin 3% setiap penjualan " +
-            "saham di pasar ini"
+            "terkumpul dari biaya admin 3% setiap penjualan; " +
+            "dipakai membayar pendatang bermodal besar untuk " +
+            "mengisi slot bot yang gugur"
         tvPapan.text = susunPapan(daftar)
     }
 
