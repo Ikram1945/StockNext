@@ -175,10 +175,10 @@ object DataSaham {
     /** Lot awal kolam publik per saham (float yang beredar di
      *  tangan publik anonim). */
     fun poolAwalLot(s: SahamState): Int =
-        if (s.kode == "BUMI") 260_000 else 6_000
+        if (s.kode == "BUMI") 600_000 else 15_000
 
     /** Kas awal kolam publik per saham. */
-    const val POOL_AWAL_UANG: Long = 5_000_000_000L
+    const val POOL_AWAL_UANG: Long = 12_000_000_000L
 
     /** Mencatat satu transaksi ke pita aktivitas pasar. */
     fun catatAktivitas(nama: String, jenis: String, kode: String, lot: Int, harga: Int) {
@@ -783,7 +783,7 @@ object DataSaham {
                     (if (plPersen > 12.0) 2.5 else 0.0)
             }
             GAYA_VALUE -> {
-                skorBeli = -perubahan * 0.8 +
+                skorBeli = -perubahan * 0.45 + s.momentum * 0.5 +
                     (if (plPersen < -8.0) 2.0 else 0.0)
                 skorJual = if (plPersen > 18.0) 3.0 else -1.0
             }
@@ -809,27 +809,65 @@ object DataSaham {
             skorJual -= s.sentimenBerita * s.kuatBerita * 0.6
         }
 
+        // FOMO — sifat manusia yang membuat pasar tidak pernah
+        // benar-benar membeku: harga yang sedang NAIK justru
+        // menarik pembeli baru (takut ketinggalan kereta), dan
+        // keramaian langkah sebelumnya menular ke langkah ini.
+        // Bot yang terlalu rasional akan berhenti membeli
+        // begitu harga naik sedikit — manusia tidak begitu.
+        val faktorFomo = when (b.gaya) {
+            GAYA_MOMENTUM -> 1.2
+            GAYA_ACAK -> 1.0
+            GAYA_VALUE -> 0.5
+            else -> 0.4 // konservatif ikut juga, lebih malu-malu
+        }
+        if (s.momentum > 1.0) {
+            skorBeli += (s.momentum - 1.0) * faktorFomo
+        }
+        val arus = arusTerakhir[idx]
+        if (arus >= 150) {
+            // Langkah lalu ramai membeli: ikut masuk.
+            skorBeli += minOf(arus / 300.0, 1.5)
+        } else if (arus <= -150) {
+            // Langkah lalu ramai menjual: ikut panik.
+            skorJual += minOf(-arus / 300.0, 1.5)
+        }
+
         // Posisi sedang untung besar dan tren masih naik: bot
         // berani menambah (pyramiding) untuk mempercepat kaya.
         if (dimiliki > 0 && plPersen >= 8.0 && s.momentum > 1.2) {
             skorBeli += 2.0
         }
-        // Uang tunai menganggur terlalu banyak (di atas 70%
-        // kekayaan): dorong masuk pasar. Bot tidak dibiarkan
-        // menimbun uang diam — uang harus bekerja.
-        if (kayaSaya > 0 && b.saldo.toDouble() / kayaSaya > 0.7) {
-            skorBeli += 1.2
+        // Uang tunai menganggur menekan bot masuk pasar, dan
+        // tekanannya BERTINGKAT: makin besar porsi tunai dari
+        // kekayaannya, makin gelisah botnya. Bot tidak
+        // dibiarkan menimbun uang diam — uang harus bekerja,
+        // di harga tinggi maupun rendah.
+        if (kayaSaya > 0) {
+            skorBeli += when {
+                b.saldo.toDouble() / kayaSaya > 0.90 -> 2.2
+                b.saldo.toDouble() / kayaSaya > 0.75 -> 1.6
+                b.saldo.toDouble() / kayaSaya > 0.60 -> 0.9
+                b.saldo.toDouble() / kayaSaya > 0.45 -> 0.4
+                else -> 0.0
+            }
         }
 
-        // Jangan mengejar di tepi pita: membeli di ARA (+19%)
-        // tidak menyisakan ruang naik hari ini, menjual panik di
-        // ARB (-19%) melepas di dasar. (Cut loss di atas aturan
-        // ini — rem darurat tetap boleh kapan pun.)
+        // Pisau jatuh tetap dihindari pemburu murah dan
+        // pemburu momentum tetap menunggu tren — tapi tepi
+        // pita harian bukan lagi tembok: membeli dekat ARA /
+        // menjual dekat ARB hanya dikenai penalti skor besar,
+        // jadi FOMO atau berita yang benar-benar kuat masih
+        // bisa memaksa transaksi, seperti manusia yang antre
+        // di ARA karena yakin besok naik lagi. (Cut loss di
+        // niatRisiko tetap di atas semua aturan ini.)
         val dilarangBeli =
-            (b.gaya == GAYA_VALUE && s.momentum < -2.5) ||
-            (b.gaya == GAYA_MOMENTUM && s.momentum < 0.5)
-        if (skorBeli > 1.2 && skorBeli >= skorJual &&
-            b.saldo >= hargaLot && perubahan < 19.0 && !dilarangBeli
+            (b.gaya == GAYA_VALUE && s.momentum < -3.5) ||
+            (b.gaya == GAYA_MOMENTUM && s.momentum < 0.3)
+        if (perubahan >= 19.0) skorBeli -= 3.0
+        if (perubahan <= -19.0) skorJual -= 3.0
+        if (skorBeli > 1.0 && skorBeli >= skorJual &&
+            b.saldo >= hargaLot && !dilarangBeli
         ) {
             val bagian = when (b.gaya) {
                 GAYA_MOMENTUM -> 0.35
@@ -847,7 +885,7 @@ object DataSaham {
             return PesananBot(b, true, lotBeli)
         }
 
-        if (skorJual > 1.2 && dimiliki > 0 && perubahan > -19.0) {
+        if (skorJual > 1.0 && dimiliki > 0) {
             val bagianJual = when (b.gaya) {
                 GAYA_MOMENTUM -> 0.7
                 GAYA_VALUE -> 0.6
@@ -888,6 +926,7 @@ object DataSaham {
         val pembeli = pesanan.filter { it.beli }
         val penjual = pesanan.filter { !it.beli }
         var bergerak = false
+        var netKolam = 0
 
         // 1) Pasangkan pembeli dengan penjual, sepasang demi
         //    sepasang, pada harga pasar saat ini.
@@ -936,6 +975,7 @@ object DataSaham {
                 s.poolLot -= isi
                 catatBeliBot(ord.bot, idx, s, isi)
                 ord.sisa -= isi; ord.terisi += isi
+                netKolam += isi
                 s.sisaTekanan += isi / 100.0
                 if (terapkanTekanan(s)) bergerak = true
             }
@@ -957,6 +997,7 @@ object DataSaham {
                 s.poolLot += isi
                 catatJualBot(ord.bot, idx, s, isi)
                 ord.sisa -= isi; ord.terisi += isi
+                netKolam -= isi
                 s.sisaTekanan -= isi / 100.0
                 if (terapkanTekanan(s)) bergerak = true
             }
@@ -1001,6 +1042,7 @@ object DataSaham {
             s.sisaTekanan += laten / 100.0
             if (terapkanTekanan(s)) bergerak = true
         }
+        arusTerakhir[idx] = netKolam
         return bergerak
     }
 
@@ -1048,6 +1090,12 @@ object DataSaham {
     /** Penunjuk giliran bot aktif (lihat langkahBot). */
     private var giliranBot = 0
 
+    /** Arus bersih yang menyentuh kolam pada langkah terakhir
+     *  per saham (lot; positif = ramai membeli, negatif =
+     *  ramai menjual). Bahan FOMO para bot: keramaian menular.
+     *  Hanya ingatan selama aplikasi berjalan, tidak disimpan. */
+    private val arusTerakhir = IntArray(2)
+
     /** Satu langkah perdagangan pasar. KUNCI ANTI-BERAT untuk
      *  100 bot: hanya AKTIF_PER_LANGKAH bot yang mengambil
      *  keputusan penuh pada satu langkah, bergiliran mengitari
@@ -1093,6 +1141,9 @@ object DataSaham {
                 cocokkanPesanan(idx, s, pesanan)
             ) {
                 adaGerakan = true
+            } else if (pesanan.isEmpty()) {
+                // Langkah sepi: ingatan keramaian memudar.
+                arusTerakhir[idx] = arusTerakhir[idx] / 2
             }
         }
         if (periksaBangkrut()) adaGerakan = true
