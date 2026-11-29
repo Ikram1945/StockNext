@@ -1161,7 +1161,12 @@ object DataSaham {
         val daftar = if (aktivitasPasar.isEmpty()) mutableListOf()
         else aktivitasPasar.split(";").toMutableList()
         daftar.add(0, entri)
-        while (daftar.size > 60) daftar.removeAt(daftar.lastIndex)
+        // Kapasitas 240 (dulu 60): umpan ini dipakai BERSAMA
+        // oleh 3 saham + waran, dan waran yang hiperaktif
+        // menenggelamkan catatan saham biasa dalam hitungan
+        // detik — halaman saham lalu tampak "belum ada
+        // transaksi" padahal pasarnya berjalan.
+        while (daftar.size > 240) daftar.removeAt(daftar.lastIndex)
         aktivitasPasar = daftar.joinToString(";")
     }
 
@@ -1530,12 +1535,12 @@ object DataSaham {
      *  harga: tanpa jeda ini bot value bisa membeli di dasar dan
      *  menjual di puncak yang sama berulang-ulang sampai kaya
      *  tidak masuk akal. */
-    private const val ISTIRAHAT_BOT = 25
+    private const val ISTIRAHAT_BOT = 12
 
     /** Bot yang mengambil keputusan penuh per langkah
      *  (bergiliran) — lihat langkahBot. */
     private const val AKTIF_PER_LANGKAH = 45
-    private const val ISTIRAHAT_JUAL = 75
+    private const val ISTIRAHAT_JUAL = 30
 
     /** Biaya transaksi bot (broker + pajak): 0,25% per sisi,
      *  seperti pedagang sungguhan. */
@@ -1865,6 +1870,13 @@ object DataSaham {
             skorBeli += minOf(b.sejakBeli / 90.0, 3.0)
         }
 
+        // Minat spontan: sedikit keberuntungan acak pada
+        // skor beli semua gaya — pasar sungguhan selalu
+        // punya pembeli iseng; tanpa ini keputusan yang
+        // skornya pas-pasan di bawah ambang mati serentak
+        // dan pasar membeku beramai-ramai.
+        skorBeli += Random.nextDouble(0.0, 0.5)
+
         // Pisau jatuh tetap dihindari pemburu murah dan
         // pemburu momentum tetap menunggu tren — tapi tepi
         // pita harian bukan lagi tembok: membeli dekat ARA /
@@ -1875,7 +1887,15 @@ object DataSaham {
         // niatRisiko tetap di atas semua aturan ini.)
         val dilarangBeli =
             (b.gaya == GAYA_VALUE && s.momentum < -3.5) ||
-            (b.gaya == GAYA_MOMENTUM && s.momentum < 0.3)
+            (b.gaya == GAYA_MOMENTUM && s.momentum < -1.0)
+        // Gerbang momentum SENGAJA dilonggarkan (dulu
+        // momentum < 0,3): momentum meluruh ke ±0 saat
+        // harga datar, jadi gerbang lama mengunci gaya
+        // PALING AKTIF ini keluar dari pasar yang sepi —
+        // persis saat pasar butuh pembeli, mereka dilarang
+        // masuk, dan harga membeku selamanya. Sekarang
+        // mereka hanya dilarang saat harga benar-benar
+        // sedang jatuh (momentum < -1,0).
         if (perubahan >= 990.0) skorBeli -= 3.0
         if (perubahan <= -79.0) skorJual -= 3.0
         // PINJAMAN STOCKNEXT: bot yang sudah yakin membeli
