@@ -954,6 +954,43 @@
                 android:text="Beli"
                 android:textColor="#06281B" />
         </LinearLayout>
+
+        <!-- Aktivitas pasar saham ini: kotak tinggi tetap yang
+             bisa digeser sendiri, supaya halaman tidak memanjang -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Aktivitas Pasar"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Transaksi terbaru semua peserta (bot &amp; kamu) di saham ini"
+            android:textColor="#8A94A6"
+            android:textSize="11sp" />
+
+        <ScrollView
+            android:id="@+id/svAktivitas"
+            android:layout_width="match_parent"
+            android:layout_height="170dp"
+            android:layout_marginTop="8dp"
+            android:background="#0D1D3D"
+            android:padding="10dp">
+
+            <TextView
+                android:id="@+id/tvAktivitas"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingMultiplier="1.5"
+                android:text="Belum ada transaksi di saham ini."
+                android:textColor="#C7CEDA"
+                android:textSize="12sp" />
+        </ScrollView>
     </LinearLayout>
 
 </LinearLayout>

@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -63,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var seekLot: SeekBar
     private lateinit var btnBeli: MaterialButton
     private lateinit var btnJual: MaterialButton
+    private lateinit var tvAktivitas: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private val lokal = Locale("in", "ID")
@@ -98,6 +100,7 @@ class MainActivity : AppCompatActivity() {
                 perbaruiJumlahLot()
             }
             perbaruiSituasi()
+            perbaruiAktivitas()
             handler.postDelayed(this, 1500)
         }
     }
@@ -131,6 +134,15 @@ class MainActivity : AppCompatActivity() {
         seekLot = findViewById(R.id.seekLot)
         btnBeli = findViewById(R.id.btnBeli)
         btnJual = findViewById(R.id.btnJual)
+        tvAktivitas = findViewById(R.id.tvAktivitas)
+
+        // Kotak aktivitas digeser sendiri, tidak berebut dengan
+        // geseran halaman.
+        val svAktivitas = findViewById<ScrollView>(R.id.svAktivitas)
+        svAktivitas.setOnTouchListener { v, _ ->
+            v.parent.requestDisallowInterceptTouchEvent(true)
+            false
+        }
 
         tvModeBeli = findViewById(R.id.tvModeBeli)
         tvModeJual = findViewById(R.id.tvModeJual)
@@ -212,6 +224,7 @@ class MainActivity : AppCompatActivity() {
         perbaruiPortofolio()
         perbaruiJumlahLot()
         perbaruiSituasi()
+        perbaruiAktivitas()
         handler.post(mesinHarga)
     }
 
@@ -227,6 +240,31 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** Pita aktivitas pasar saham ini: transaksi terbaru semua
+     *  peserta (bot + kamu) khusus saham yang sedang dibuka,
+     *  terbaru di atas, ditampilkan di kotak geser tersendiri. */
+    private fun perbaruiAktivitas() {
+        if (!::tvAktivitas.isInitialized) return
+        val baris = if (DataSaham.aktivitasPasar.isEmpty()) {
+            emptyList()
+        } else {
+            DataSaham.aktivitasPasar.split(";").mapNotNull { entri ->
+                val b = entri.split("|")
+                if (b.size == 6 && b[2] == s.kode) {
+                    val ikon = if (b[1] == "BELI") "🟢" else "🔴"
+                    val harga = b[4].toIntOrNull() ?: 0
+                    "$ikon ${b[5]} • ${b[0]} ${b[1]} ${b[3]} lot @ " +
+                        teksAngka(harga)
+                } else null
+            }
+        }
+        tvAktivitas.text = if (baris.isEmpty()) {
+            "Belum ada transaksi di saham ini."
+        } else {
+            baris.take(30).joinToString("\n")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::s.isInitialized && ::tvHarga.isInitialized) {
@@ -235,6 +273,7 @@ class MainActivity : AppCompatActivity() {
             perbaruiHarga()
             perbaruiPortofolio()
             perbaruiSituasi()
+            perbaruiAktivitas()
         }
     }
 
@@ -318,8 +357,10 @@ class MainActivity : AppCompatActivity() {
                 (lembarLama + lembarBaru)
             s.lot += jumlahLot
             DataSaham.saldo -= biaya
+            DataSaham.catatAktivitas("Kamu", "BELI", s.kode, jumlahLot, hargaBeli)
             DataSaham.simpan(this)
             perbaruiPortofolio()
+            perbaruiAktivitas()
         }
     }
 
@@ -349,8 +390,10 @@ class MainActivity : AppCompatActivity() {
             s.lot -= jumlahLot
             DataSaham.saldo += hasil
             if (s.lot == 0) s.hargaRata = 0.0
+            DataSaham.catatAktivitas("Kamu", "JUAL", s.kode, jumlahLot, hargaJual)
             DataSaham.simpan(this)
             perbaruiPortofolio()
+            perbaruiAktivitas()
         }
     }
 
