@@ -50,6 +50,7 @@ class AsetActivity : AppCompatActivity() {
     private lateinit var tvPerubahanSpcx: TextView
     private lateinit var tvPunyaSpcx: TextView
     private lateinit var tvKolamSpcx: TextView
+    private lateinit var btnWaran: MaterialButton
 
     private val handler = Handler(Looper.getMainLooper())
     private val lokal = Locale("in", "ID")
@@ -151,6 +152,12 @@ class AsetActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btnPeringkat).setOnClickListener {
             startActivity(Intent(this, PeringkatActivity::class.java))
         }
+        btnWaran = findViewById(R.id.btnWaran)
+        btnWaran.setOnClickListener {
+            startActivity(
+                Intent(this, WaranActivity::class.java)
+            )
+        }
         findViewById<MaterialButton>(R.id.btnGugur).setOnClickListener {
             startActivity(Intent(this, GugurActivity::class.java))
         }
@@ -194,6 +201,18 @@ class AsetActivity : AppCompatActivity() {
     }
 
     private fun tampilkan() {
+        // Kartu waran: nama babak berjalan + fase + sisa
+        // waktunya, menyegar bersama tampilan menu.
+        val sisaDtk = (DataSaham.waranSisaLangkah * 1.5).toInt()
+        val mmss = "%d:%02d".format(sisaDtk / 60, sisaDtk % 60)
+        btnWaran.text =
+            if (DataSaham.waranFase == DataSaham.FASE_PRAPESAN) {
+                "⚡ Waran ${DataSaham.waranKode} — pra-pesan " +
+                    "IPO dibuka! ($mmss)"
+            } else {
+                "⚡ Waran ${DataSaham.waranKode} — sedang " +
+                    "dagang, berakhir $mmss lagi"
+            }
         tvTotalAset.text = teksRp(DataSaham.saldo + DataSaham.totalNilaiSaham())
         tvSaldoAset.text = teksRp(DataSaham.saldo)
         tvNilaiSaham.text = teksRp(DataSaham.totalNilaiSaham())

@@ -35,6 +35,9 @@
     <activity
     android:name=".StockNextActivity"
     android:exported="false" />
+    <activity
+    android:name=".WaranActivity"
+    android:exported="false" />
     
 
     

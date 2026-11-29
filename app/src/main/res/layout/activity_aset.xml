@@ -188,6 +188,16 @@
             android:textSize="15sp"
             android:textStyle="bold" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnWaran"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="14dp"
+            android:text="⚡ Waran — memuat…"
+            android:textColor="#B388FF"
+            app:strokeColor="#B388FF" />
+
         <!-- Kepala daftar saham -->
         <LinearLayout
             android:layout_width="match_parent"
