@@ -339,7 +339,27 @@ class MainActivity : AppCompatActivity() {
             ).show()
             return
         }
-        val biaya = s.harga.toLong() * jumlahLot * 100L
+        // Pemain membeli dari kolam publik (float): bila float
+        // tinggal sedikit, order hanya terisi sebagian.
+        if (s.poolLot <= 0) {
+            Toast.makeText(
+                this,
+                "Float publik ${s.kode} habis — tidak ada saham " +
+                    "yang beredar untuk dibeli saat ini.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val lotIsi = minOf(jumlahLot, s.poolLot)
+        if (lotIsi < jumlahLot) {
+            Toast.makeText(
+                this,
+                "Float publik tinggal ${s.poolLot} lot — order " +
+                    "hanya terisi $lotIsi lot.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        val biaya = s.harga.toLong() * lotIsi * 100L
         if (biaya > DataSaham.saldo) {
             Toast.makeText(
                 this,
@@ -351,13 +371,15 @@ class MainActivity : AppCompatActivity() {
         val hargaBeli = s.harga
         prosesOrder {
             val lembarLama = s.lot * 100L
-            val lembarBaru = jumlahLot * 100L
+            val lembarBaru = lotIsi * 100L
             s.hargaRata = if (s.lot == 0) hargaBeli.toDouble()
             else (s.hargaRata * lembarLama + hargaBeli * lembarBaru) /
                 (lembarLama + lembarBaru)
-            s.lot += jumlahLot
+            s.lot += lotIsi
+            s.poolLot -= lotIsi
+            s.poolUang += biaya
             DataSaham.saldo -= biaya
-            DataSaham.catatAktivitas("Kamu", "BELI", s.kode, jumlahLot, hargaBeli)
+            DataSaham.catatAktivitas("Kamu", "BELI", s.kode, lotIsi, hargaBeli)
             DataSaham.simpan(this)
             perbaruiPortofolio()
             perbaruiAktivitas()
@@ -381,16 +403,42 @@ class MainActivity : AppCompatActivity() {
             ).show()
             return
         }
+        // Pemain menjual ke kolam publik: kas publik yang
+        // menampung juga terbatas.
         val hargaJual = s.harga
-        val hasil = hargaJual.toLong() * jumlahLot * 100L
+        val hargaLotJual = hargaJual.toLong() * 100L
+        val lotIsi = minOf(
+            jumlahLot,
+            (s.poolUang / hargaLotJual).toInt()
+        )
+        if (lotIsi <= 0) {
+            Toast.makeText(
+                this,
+                "Kas publik sedang kosong — belum ada yang mampu " +
+                    "membeli ${s.kode} saat ini. Coba lagi nanti.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        if (lotIsi < jumlahLot) {
+            Toast.makeText(
+                this,
+                "Kas publik hanya mampu menampung $lotIsi lot — " +
+                    "penjualan terisi sebagian.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        val hasil = hargaLotJual * lotIsi
         prosesOrder {
             // Untung/rugi penjualan ini terkunci sebagai realized.
             DataSaham.realizedPl +=
-                ((hargaJual - s.hargaRata) * jumlahLot * 100).toLong()
-            s.lot -= jumlahLot
+                ((hargaJual - s.hargaRata) * lotIsi * 100).toLong()
+            s.lot -= lotIsi
+            s.poolLot += lotIsi
+            s.poolUang -= hasil
             DataSaham.saldo += hasil
             if (s.lot == 0) s.hargaRata = 0.0
-            DataSaham.catatAktivitas("Kamu", "JUAL", s.kode, jumlahLot, hargaJual)
+            DataSaham.catatAktivitas("Kamu", "JUAL", s.kode, lotIsi, hargaJual)
             DataSaham.simpan(this)
             perbaruiPortofolio()
             perbaruiAktivitas()

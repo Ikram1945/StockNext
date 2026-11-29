@@ -250,14 +250,22 @@ class AsetActivity : AppCompatActivity() {
     }
 
     /** Laporan pasar selama pengguna pergi (mekanisme waktu
-     *  kalender di DataSaham.kejarWaktu), ditampilkan sekali
-     *  sebagai dialog saat menu aset dibuka. */
+     *  kalender di DataSaham.kejarWaktu) + kabar bot bangkrut /
+     *  pendatang baru, ditampilkan sekali sebagai dialog saat
+     *  menu aset dibuka. */
     private fun tampilkanLaporanPulang() {
         val isi = DataSaham.ambilLaporanPulang(this)
-        if (isi.isEmpty()) return
+        val kabar = DataSaham.ambilKabarBot(this)
+        if (isi.isEmpty() && kabar.isEmpty()) return
+        val pesan = listOf(isi, kabar)
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n")
         AlertDialog.Builder(this)
-            .setTitle("🕒 Selama Kamu Pergi")
-            .setMessage(isi)
+            .setTitle(
+                if (isi.isNotEmpty()) "🕒 Selama Kamu Pergi"
+                else "🏦 Kabar Pasar"
+            )
+            .setMessage(pesan)
             .setPositiveButton("Siap", null)
             .show()
     }
