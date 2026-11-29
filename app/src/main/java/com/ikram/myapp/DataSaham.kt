@@ -14,14 +14,13 @@ import kotlin.random.Random
 /**
  * Keadaan satu saham: pasar + posisi milik pengguna di saham itu.
  *
- * Mesin pasar v2 (bukan lagi acak murni):
- * - momentum: arah gerak yang menetap dan berubah pelan-pelan.
- * - fase bandar: siklus akumulasi -> markup (pump) -> distribusi
- *   -> dump -> netral, masing-masing punya bias arah, lama, dan
- *   tingkat keramaian (volatilitas) sendiri.
- * - berita: kejadian acak (laba, dividen, harga komoditas, rumor)
- *   yang mendorong momentum ke arah sentimennya selama beberapa
- *   saat, lengkap dengan judul yang ditampilkan ke pengguna.
+ * Mesin pasar v3 (arus order): harga HANYA bergerak karena
+ * transaksi — keramaian beli mendorong harga naik, keramaian
+ * jual menekannya turun. Berita tidak menyentuh harga; berita
+ * hanya memengaruhi keputusan peserta mau membeli atau
+ * menjual, dan arus order itulah yang menggerakkan harga.
+ * Momentum kini DIUKUR dari gerak harga yang benar-benar
+ * terjadi karena order, bukan lagi penggerak harga.
  */
 class SahamState(
     val kode: String,
@@ -54,6 +53,12 @@ class SahamState(
      *  kekosongan. Nilai awal di DataSaham.POOL_AWAL_*. */
     var poolLot: Int = 0
     var poolUang: Long = 0L
+
+    /** Sisa tekanan harga (fraksi, pecahan) yang belum cukup
+     *  besar untuk menggerakkan harga: ketidakseimbangan order
+     *  kecil menumpuk di sini sampai menjadi 1 fraksi penuh,
+     *  supaya order kecil pun akhirnya terasa di harga. */
+    var sisaTekanan: Double = 0.0
 }
 
 /**
@@ -371,25 +376,8 @@ object DataSaham {
         else -> 25
     }
 
-    /** Bias arah tiap fase bandar, dalam satuan fraksi per langkah. */
-    private fun biasFase(fase: Int): Double = when (fase) {
-        FASE_AKUMULASI -> 0.8
-        FASE_PUMP -> 3.0
-        FASE_DISTRIBUSI -> -0.6
-        FASE_DUMP -> -3.2
-        else -> 0.0
-    }
-
-    private fun gantiFase(s: SahamState) {
-        val r = Random.nextInt(100)
-        when {
-            r < 38 -> { s.fase = FASE_NETRAL; s.sisaFase = Random.nextInt(20, 51); s.volatil = 1.0 }
-            r < 58 -> { s.fase = FASE_AKUMULASI; s.sisaFase = Random.nextInt(30, 61); s.volatil = 0.7 }
-            r < 70 -> { s.fase = FASE_PUMP; s.sisaFase = Random.nextInt(8, 17); s.volatil = 1.6 }
-            r < 86 -> { s.fase = FASE_DISTRIBUSI; s.sisaFase = Random.nextInt(25, 46); s.volatil = 1.2 }
-            else -> { s.fase = FASE_DUMP; s.sisaFase = Random.nextInt(8, 17); s.volatil = 1.7 }
-        }
-    }
+    // (Fase bandar & bias arahnya sudah dihapus: harga
+    // tidak lagi digerakkan siklus buatan — lihat gerakkanHarga.)
 
     private val beritaPasarPos = listOf(
         "IHSG menguat ditopang saham-saham blue chip",
@@ -447,43 +435,49 @@ object DataSaham {
             positif -> beritaBbcaPos.random()
             else -> beritaBbcaNeg.random()
         }
-        // Berita kuat memberi sentakan awal pada momentum.
-        if (s.kuatBerita == 3) s.momentum += s.sentimenBerita * 1.2
     }
 
-    /** Teks situasi untuk jalur berita di layar. */
+    /** Teks situasi untuk jalur berita di layar: berita
+     *  bila ada; selain itu keadaan arus order terakhir —
+     *  bukan lagi fase bandar, karena harga kini digerakkan
+     *  murni oleh transaksi. */
     fun teksSituasi(s: SahamState): String {
         if (s.sisaBerita > 0 && s.berita.isNotEmpty()) return "📰 " + s.berita
-        return when (s.fase) {
-            FASE_AKUMULASI ->
-                "Bandar terpantau mengakumulasi — harga merangkak pelan."
-            FASE_PUMP ->
-                "Bandar mengangkat harga (markup) — kenaikan tajam!"
-            FASE_DISTRIBUSI ->
-                "Bandar mulai distribusi — harga tertahan di puncak."
-            FASE_DUMP ->
-                "Bandar membuang barang — harga ditekan turun!"
-            else -> "Pasar berjalan normal, belum ada katalis."
+        return when {
+            s.momentum >= 1.5 ->
+                "Arus beli sedang kuat — keramaian membeli mendorong harga naik."
+            s.momentum <= -1.5 ->
+                "Arus jual sedang kuat — keramaian menjual menekan harga turun."
+            s.momentum >= 0.5 -> "Pembeli lebih ramai daripada penjual."
+            s.momentum <= -0.5 -> "Penjual lebih ramai daripada pembeli."
+            else -> "Pasar seimbang — arus beli dan jual berimbang."
         }
     }
 
     /** Warna situasi: 1 = hijau, -1 = merah, 0 = netral. */
     fun warnaSituasi(s: SahamState): Int {
         if (s.sisaBerita > 0 && s.berita.isNotEmpty()) return s.sentimenBerita
-        return when (s.fase) {
-            FASE_AKUMULASI, FASE_PUMP -> 1
-            FASE_DISTRIBUSI, FASE_DUMP -> -1
+        return when {
+            s.momentum >= 0.5 -> 1
+            s.momentum <= -0.5 -> -1
             else -> 0
         }
     }
 
-    /** Menggerakkan harga satu saham satu langkah. True bila berubah. */
+    /** Perawatan indikator satu saham untuk satu langkah.
+     *  HARGA TIDAK LAGI BERGERAK DI SINI: sejak rombakan arus
+     *  order, harga hanya berubah karena transaksi — keramaian
+     *  beli mendorongnya naik, keramaian jual menekannya turun
+     *  (lihat cocokkanPesanan dan dampakOrderPemain). Fungsi ini
+     *  hanya mengurus berita (menghitung mundur masa berlakunya
+     *  dan memunculkan berita baru) serta meluruhkan momentum
+     *  terukur. Berita pun tidak menyentuh harga: berita hanya
+     *  memengaruhi KEPUTUSAN peserta mau membeli atau menjual;
+     *  arus order merekalah yang kemudian menggerakkan harga.
+     *  Nama fungsi dipertahankan dari versi lama supaya semua
+     *  pemanggilnya tidak berubah. Selalu false. */
     fun gerakkanHarga(s: SahamState): Boolean {
-        // 1) Siklus fase bandar
-        if (s.sisaFase > 0) s.sisaFase--
-        if (s.sisaFase <= 0) gantiFase(s)
-
-        // 2) Berita: hitung mundur, sesekali muncul yang baru
+        // Berita: hitung mundur, sesekali muncul yang baru.
         if (s.sisaBerita > 0) s.sisaBerita--
         if (s.sisaBerita <= 0) {
             s.berita = ""
@@ -491,40 +485,10 @@ object DataSaham {
             s.kuatBerita = 0
             if (Random.nextFloat() < 0.03f) munculkanBerita(s)
         }
-
-        // 3) Momentum bergerak pelan menuju targetnya
-        val biasBerita = if (s.sisaBerita > 0)
-            s.sentimenBerita * (0.6 + 0.6 * s.kuatBerita) else 0.0
-        val target = biasFase(s.fase) + biasBerita
-        s.momentum += (target - s.momentum) * 0.12
-        // Sentakan bandar yang langka (order besar tiba-tiba)
-        if (Random.nextFloat() < 0.015f) {
-            s.momentum += Random.nextDouble(-2.5, 2.5)
-        }
-        s.momentum = s.momentum.coerceIn(-4.5, 4.5)
-
-        // 4) Langkah harga = kebisingan pasar + momentum
-        val ramai = if (s.sisaBerita > 0) 1.25 else 1.0
-        val bising = Random.nextInt(-3, 4) * s.volatil * ramai
-        val langkah = (bising + s.momentum).roundToInt()
-        var baru = s.harga + langkah * fraksi(s.harga)
-
-        // Batas ARA/ARB disederhanakan: +/-20% dari prev close.
-        val batasBawah = s.prevClose * 80 / 100
-        val batasAtas = s.prevClose * 120 / 100
-        baru = baru.coerceIn(batasBawah, batasAtas)
-        val f = fraksi(baru)
-        baru = (baru / f) * f
-        if (baru == s.harga) return false
-        s.harga = baru
-
-        if (s.harga > s.high) s.high = s.harga
-        if (s.harga < s.low) s.low = s.harga
-
-        val tambah = Random.nextLong(20_000L, 180_001L)
-        s.volume += tambah
-        s.value += tambah * s.harga
-        return true
+        // Momentum terukur meluruh bila tidak ada tekanan
+        // order baru yang menggerakkan harga.
+        s.momentum *= 0.94
+        return false
     }
 
     // ===== Mesin perdagangan bot =====
@@ -537,8 +501,8 @@ object DataSaham {
      *  harga: tanpa jeda ini bot value bisa membeli di dasar dan
      *  menjual di puncak yang sama berulang-ulang sampai kaya
      *  tidak masuk akal. */
-    private const val ISTIRAHAT_BOT = 45
-    private const val ISTIRAHAT_JUAL = 150
+    private const val ISTIRAHAT_BOT = 25
+    private const val ISTIRAHAT_JUAL = 75
 
     /** Biaya transaksi bot (broker + pajak): 0,25% per sisi,
      *  seperti pedagang sungguhan. */
@@ -547,15 +511,16 @@ object DataSaham {
     /** Peluang seorang bot bertindak pada satu saham dalam satu
      *  langkah (1,5 detik), menurut gayanya. */
     private fun peluangAksiBot(gaya: Int): Double = when (gaya) {
-        GAYA_MOMENTUM -> 0.16
-        GAYA_ACAK -> 0.13
-        GAYA_VALUE -> 0.11
-        else -> 0.08 // konservatif: paling pelan, tetap bergerak
+        GAYA_MOMENTUM -> 0.30
+        GAYA_ACAK -> 0.26
+        GAYA_VALUE -> 0.22
+        else -> 0.16 // konservatif: paling pelan, tetap bergerak
     }
 
     /** Mendorong harga sejumlah fraksi karena arus order, tetap
      *  di dalam pita ARA/ARB hari berjalan. True bila bergerak. */
     private fun dorongHarga(s: SahamState, fraksiLangkah: Int): Boolean {
+        val lama = s.harga
         var baru = s.harga + fraksiLangkah * fraksi(s.harga)
         val batasBawah = s.prevClose * 80 / 100
         val batasAtas = s.prevClose * 120 / 100
@@ -566,7 +531,22 @@ object DataSaham {
         s.harga = baru
         if (s.harga > s.high) s.high = s.harga
         if (s.harga < s.low) s.low = s.harga
+        // Momentum DIUKUR dari gerak harga yang baru terjadi
+        // karena arus order ini (bukan lagi penggerak harga).
+        s.momentum = (s.momentum + (baru - lama) / f * 0.5)
+            .coerceIn(-4.5, 4.5)
         return true
+    }
+
+    /** Dampak order PEMAIN ke harga: pemain adalah bagian
+     *  dari pasar, bukan penonton — belinya ikut mendorong
+     *  harga naik, jualnya ikut menekan (tiap 50 lot = 1
+     *  fraksi, maks 3). lotBersih positif = beli, negatif =
+     *  jual. */
+    fun dampakOrderPemain(s: SahamState, lotBersih: Int) {
+        if (lotBersih == 0) return
+        val dorong = (lotBersih / 50).coerceIn(-3, 3)
+        if (dorong != 0) dorongHarga(s, dorong)
     }
 
     // ===== Pencocokan order: uang berputar antar peserta =====
@@ -734,12 +714,9 @@ object DataSaham {
         var skorJual = 0.0
         when (b.gaya) {
             GAYA_MOMENTUM -> {
-                skorBeli = s.momentum * 1.5 + perubahan * 0.4 +
-                    (if (s.fase == FASE_PUMP) 3.0 else 0.0) +
-                    (if (s.sisaBerita > 0) s.sentimenBerita * 2.0 else 0.0)
+                skorBeli = s.momentum * 1.5 + perubahan * 0.4
                 skorJual = -s.momentum * 1.5 +
-                    (if (plPersen > 12.0) 2.5 else 0.0) +
-                    (if (s.fase == FASE_DUMP) 3.0 else 0.0)
+                    (if (plPersen > 12.0) 2.5 else 0.0)
             }
             GAYA_VALUE -> {
                 skorBeli = -perubahan * 0.8 +
@@ -756,6 +733,16 @@ object DataSaham {
                 skorBeli = Random.nextDouble(-2.0, 3.0)
                 skorJual = Random.nextDouble(-2.0, 3.0)
             }
+        }
+
+        // BERITA menggerakkan keputusan, bukan harga: sentimen
+        // positif menaikkan minat beli dan menahan minat jual
+        // semua gaya; negatif sebaliknya. Makin kuat beritanya,
+        // makin besar pengaruhnya. Harga baru bergerak sesudah
+        // itu, mengikuti arus order yang terbentuk.
+        if (s.sisaBerita > 0) {
+            skorBeli += s.sentimenBerita * s.kuatBerita * 0.9
+            skorJual -= s.sentimenBerita * s.kuatBerita * 0.6
         }
 
         // Posisi sedang untung besar dan tren masih naik: bot
@@ -777,7 +764,7 @@ object DataSaham {
         val dilarangBeli =
             (b.gaya == GAYA_VALUE && s.momentum < -2.5) ||
             (b.gaya == GAYA_MOMENTUM && s.momentum < 0.5)
-        if (skorBeli > 1.5 && skorBeli >= skorJual &&
+        if (skorBeli > 1.2 && skorBeli >= skorJual &&
             b.saldo >= hargaLot && perubahan < 19.0 && !dilarangBeli
         ) {
             val bagian = when (b.gaya) {
@@ -796,7 +783,7 @@ object DataSaham {
             return PesananBot(b, true, lotBeli)
         }
 
-        if (skorJual > 1.5 && dimiliki > 0 && perubahan > -19.0) {
+        if (skorJual > 1.2 && dimiliki > 0 && perubahan > -19.0) {
             val bagianJual = when (b.gaya) {
                 GAYA_MOMENTUM -> 0.7
                 GAYA_VALUE -> 0.6
@@ -809,6 +796,19 @@ object DataSaham {
             return PesananBot(b, false, lotJual)
         }
         return null
+    }
+
+    /** Menerapkan sisa tekanan harga yang sudah mencapai
+     *  ambang (maks 3 fraksi sekali terapan). Tekanan yang
+     *  tertahan di tepi pita (ARA/ARB) dibatasi ±6 fraksi
+     *  supaya tidak menumpuk selamanya. */
+    private fun terapkanTekanan(s: SahamState): Boolean {
+        s.sisaTekanan = s.sisaTekanan.coerceIn(-6.0, 6.0)
+        val d = s.sisaTekanan.toInt().coerceIn(-3, 3)
+        if (d == 0) return false
+        if (!dorongHarga(s, d)) return false
+        s.sisaTekanan -= d
+        return true
     }
 
     /** Mengeksekusi sekumpulan niat pada satu saham: pembeli
@@ -852,35 +852,50 @@ object DataSaham {
             if (ordJ.sisa <= 0) pj++
         }
 
-        // 2) Sisa beli dilayani kolam publik (float terbatas).
-        var arusSisa = 0
+        // 2) Sisa beli dilayani kolam publik (float terbatas),
+        //    berjalan per 100 lot: tiap 100 lot yang diambil
+        //    dari kolam langsung menekan harga naik, jadi
+        //    pengisian berikutnya dalam langkah yang sama
+        //    membayar lebih mahal — seperti menggerus antrean
+        //    jual sungguhan, bukan harga yang sama rata.
         for (ord in pembeli) {
-            if (ord.sisa <= 0) continue
-            val isi = minOf(ord.sisa, s.poolLot)
-            if (isi <= 0) continue
-            val nilai = hargaLot * isi
-            val fee = (nilai * FEE_BOT).toLong()
-            ord.bot.saldo -= nilai + fee
-            s.poolUang += nilai + fee
-            s.poolLot -= isi
-            catatBeliBot(ord.bot, idx, s, isi)
-            ord.sisa -= isi; ord.terisi += isi
-            arusSisa += isi
+            while (ord.sisa > 0 && s.poolLot > 0) {
+                val hargaKini = s.harga.toLong() * 100L
+                val mampu = (ord.bot.saldo /
+                    (hargaKini * (1.0 + FEE_BOT))).toInt()
+                val isi = minOf(ord.sisa, s.poolLot, 100, mampu)
+                if (isi <= 0) break
+                val nilai = hargaKini * isi
+                val fee = (nilai * FEE_BOT).toLong()
+                ord.bot.saldo -= nilai + fee
+                s.poolUang += nilai + fee
+                s.poolLot -= isi
+                catatBeliBot(ord.bot, idx, s, isi)
+                ord.sisa -= isi; ord.terisi += isi
+                s.sisaTekanan += isi / 100.0
+                if (terapkanTekanan(s)) bergerak = true
+            }
         }
-        // 3) Sisa jual diserap kolam publik (kas terbatas).
+        // 3) Sisa jual diserap kolam publik (kas terbatas),
+        //    juga berjalan per 100 lot: tiap 100 lot yang
+        //    dibuang ke kolam menekan harga turun, jadi
+        //    pengisian berikutnya menerima lebih murah.
         for (ord in penjual) {
-            if (ord.sisa <= 0) continue
-            val mampu = (s.poolUang / hargaLot).toInt()
-            if (mampu <= 0) break
-            val isi = minOf(ord.sisa, mampu)
-            val nilai = hargaLot * isi
-            val fee = (nilai * FEE_BOT).toLong()
-            ord.bot.saldo += nilai - fee
-            s.poolUang -= nilai - fee
-            s.poolLot += isi
-            catatJualBot(ord.bot, idx, s, isi)
-            ord.sisa -= isi; ord.terisi += isi
-            arusSisa -= isi
+            while (ord.sisa > 0) {
+                val hargaKini = s.harga.toLong() * 100L
+                val mampu = (s.poolUang / hargaKini).toInt()
+                val isi = minOf(ord.sisa, mampu, 100)
+                if (isi <= 0) break
+                val nilai = hargaKini * isi
+                val fee = (nilai * FEE_BOT).toLong()
+                ord.bot.saldo += nilai - fee
+                s.poolUang -= nilai - fee
+                s.poolLot += isi
+                catatJualBot(ord.bot, idx, s, isi)
+                ord.sisa -= isi; ord.terisi += isi
+                s.sisaTekanan -= isi / 100.0
+                if (terapkanTekanan(s)) bergerak = true
+            }
         }
 
         // 4) Pembukuan akhir tiap niat yang terisi: masa
@@ -898,11 +913,29 @@ object DataSaham {
             }
         }
 
-        // 5) Ketidakseimbangan sisa menekan harga (tiap 100 lot
-        //    = 1 fraksi, maks 3) — seperti bursa sungguhan.
-        if (arusSisa != 0) {
-            val dorong = (arusSisa / 100).coerceIn(-3, 3)
-            if (dorong != 0 && dorongHarga(s, dorong)) bergerak = true
+        // 5) Statistik volume & nilai transaksi nyata, lalu
+        //    tekanan LATEN dari niat yang tidak terisi (float
+        //    atau kas kolam habis): pasar yang kehabisan barang
+        //    tetap tertekan naik, pasar yang dibanjiri barang
+        //    tetap tertekan turun. (Transaksi yang tercocokkan
+        //    antar peserta sendiri tidak menggerakkan harga —
+        //    harga bergerak oleh arus yang menyentuh kolam dan
+        //    oleh permintaan/penawaran yang tidak tertampung.)
+        var totalTerisi = 0
+        var laten = 0
+        for (ord in pesanan) {
+            totalTerisi += ord.terisi
+            if (ord.sisa > 0) {
+                laten += if (ord.beli) ord.sisa else -ord.sisa
+            }
+        }
+        if (totalTerisi > 0) {
+            s.volume += totalTerisi * 100L
+            s.value += totalTerisi * 100L * s.harga
+        }
+        if (laten != 0) {
+            s.sisaTekanan += laten / 100.0
+            if (terapkanTekanan(s)) bergerak = true
         }
         return bergerak
     }
@@ -1086,6 +1119,7 @@ object DataSaham {
             s.berita = p.getString(k + "berita", "") ?: ""
             s.poolLot = p.getInt(k + "poolLot", poolAwalLot(s))
             s.poolUang = p.getLong(k + "poolUang", POOL_AWAL_UANG)
+            s.sisaTekanan = p.getFloat(k + "sisaTekanan", 0f).toDouble()
             s.sisaBerita = p.getInt(k + "sisaBerita", 0)
             s.sentimenBerita = p.getInt(k + "sentimenBerita", 0)
             s.kuatBerita = p.getInt(k + "kuatBerita", 0)
@@ -1148,6 +1182,7 @@ object DataSaham {
             e.putString(k + "berita", s.berita)
             e.putInt(k + "poolLot", s.poolLot)
             e.putLong(k + "poolUang", s.poolUang)
+            e.putFloat(k + "sisaTekanan", s.sisaTekanan.toFloat())
             e.putInt(k + "sisaBerita", s.sisaBerita)
             e.putInt(k + "sentimenBerita", s.sentimenBerita)
             e.putInt(k + "kuatBerita", s.kuatBerita)
@@ -1236,15 +1271,13 @@ object DataSaham {
         return kal.timeInMillis
     }
 
-    /** Satu langkah pasar versi diperbesar: mewakili `langkah`
-     *  langkah biasa sekaligus, dengan matematika yang setara
-     *  gerakkanHarga(). Hanya dipakai untuk ketiadaan sangat lama. */
+    /** Satu langkah versi diperbesar untuk ketiadaan lama:
+     *  hanya mengurus berita (peluang muncul digabung untuk
+     *  `langkah` langkah) dan peluruhan momentum. Harga tidak
+     *  bergerak di sini — selama pengguna pergi, harga
+     *  digerakkan arus order bot lewat langkahBot, sama seperti
+     *  saat aplikasi terbuka. */
     private fun langkahOffline(s: SahamState, langkah: Int) {
-        // 1) Siklus fase bandar
-        if (s.sisaFase > 0) s.sisaFase -= langkah
-        if (s.sisaFase <= 0) gantiFase(s)
-
-        // 2) Berita: peluang muncul digabung untuk `langkah` langkah
         if (s.sisaBerita > 0) s.sisaBerita -= langkah
         if (s.sisaBerita <= 0) {
             s.berita = ""
@@ -1253,47 +1286,7 @@ object DataSaham {
             val peluang = 1.0 - (1.0 - 0.03).pow(langkah)
             if (Random.nextDouble() < peluang) munculkanBerita(s)
         }
-
-        // 3) Momentum meluluh menuju target, seolah dilalui
-        //    `langkah` kali; sentakan bandar digabung peluangnya.
-        val biasBerita = if (s.sisaBerita > 0)
-            s.sentimenBerita * (0.6 + 0.6 * s.kuatBerita) else 0.0
-        val target = biasFase(s.fase) + biasBerita
-        val luluh = 1.0 - (1.0 - 0.12).pow(langkah)
-        s.momentum += (target - s.momentum) * luluh
-        val peluangSentak = 1.0 - (1.0 - 0.015).pow(langkah)
-        if (Random.nextDouble() < peluangSentak) {
-            s.momentum += Random.nextDouble(-2.5, 2.5)
-        }
-        s.momentum = s.momentum.coerceIn(-4.5, 4.5)
-
-        // 4) Langkah harga: jumlah `langkah` kebisingan seragam
-        //    -3..3 (simpangan baku 2 per langkah) didekati sebaran
-        //    normal berskala akar langkah, ditambah sumbangan
-        //    momentum per langkah.
-        val ramai = if (s.sisaBerita > 0) 1.25 else 1.0
-        val z = Random.nextDouble() + Random.nextDouble() +
-            Random.nextDouble() - 1.5
-        val bising = z * 2.0 * 2.0 * sqrt(langkah.toDouble()) *
-            s.volatil * ramai
-        val total = (bising + s.momentum * langkah).roundToInt()
-        var baru = s.harga + total * fraksi(s.harga)
-
-        // Batas ARA/ARB hari berjalan tetap berlaku.
-        val batasBawah = s.prevClose * 80 / 100
-        val batasAtas = s.prevClose * 120 / 100
-        baru = baru.coerceIn(batasBawah, batasAtas)
-        val f = fraksi(baru)
-        baru = (baru / f) * f
-        if (baru == s.harga) return
-        s.harga = baru
-
-        if (s.harga > s.high) s.high = s.harga
-        if (s.harga < s.low) s.low = s.harga
-
-        val tambah = Random.nextLong(20_000L, 180_001L) * langkah
-        s.volume += tambah
-        s.value += tambah * s.harga
+        s.momentum *= 0.94.pow(langkah)
     }
 
     /** Mensimulasikan pasar selama pengguna pergi, berdasarkan

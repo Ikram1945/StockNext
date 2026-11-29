@@ -380,6 +380,7 @@ class MainActivity : AppCompatActivity() {
             s.poolUang += biaya
             DataSaham.saldo -= biaya
             DataSaham.catatAktivitas("Kamu", "BELI", s.kode, lotIsi, hargaBeli)
+            DataSaham.dampakOrderPemain(s, lotIsi)
             DataSaham.simpan(this)
             perbaruiPortofolio()
             perbaruiAktivitas()
@@ -439,6 +440,7 @@ class MainActivity : AppCompatActivity() {
             DataSaham.saldo += hasil
             if (s.lot == 0) s.hargaRata = 0.0
             DataSaham.catatAktivitas("Kamu", "JUAL", s.kode, lotIsi, hargaJual)
+            DataSaham.dampakOrderPemain(s, -lotIsi)
             DataSaham.simpan(this)
             perbaruiPortofolio()
             perbaruiAktivitas()
