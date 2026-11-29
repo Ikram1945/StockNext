@@ -52,7 +52,19 @@ class SahamState(
      *  dan saham benar-benar berputar, tidak dicetak dari
      *  kekosongan. Nilai awal di DataSaham.POOL_AWAL_*. */
     var poolLot: Int = 0
-    var poolUang: Long = 0L
+
+    /** Kas kolam saham ini SEBENARNYA adalah kas kolam
+     *  BERSAMA seluruh pasar (DataSaham.kasKolam): satu pot
+     *  likuiditas publik untuk semua saham. Properti ini
+     *  mendelegasikan ke sana supaya seluruh kode transaksi
+     *  tetap membaca "kas kolam" lewat sahamnya, sementara
+     *  tidak ada lagi saham yang kasnya kosong sendirian
+     *  ketika saham lain kebanjiran — sebab lama BUMI macet:
+     *  kasnya terkuras habis oleh penjualan ke kolam sementara
+     *  kas BBCA menumpuk tak terpakai. */
+    var poolUang: Long
+        get() = DataSaham.kasKolam
+        set(value) { DataSaham.kasKolam = value }
 
     /** Sisa tekanan harga (fraksi, pecahan) yang belum cukup
      *  besar untuk menggerakkan harga: ketidakseimbangan order
@@ -65,7 +77,7 @@ class SahamState(
  * Keadaan satu bot pedagang: peserta pasar buatan yang ikut
  * membeli dan menjual saham yang sama dengan pengguna, dengan
  * modal dan gaya berdagang sendiri. Kepemilikan disimpan per
- * indeks saham (0 = BBCA, 1 = BUMI, sejajar DataSaham.semua).
+ * indeks saham (0 = BBCA, 1 = BUMI, 2 = SPCX, sejajar DataSaham.semua).
  * Arus order bot ikut mendorong harga — pasar dihuni bersama.
  */
 class BotState(
@@ -73,17 +85,17 @@ class BotState(
     var gaya: Int,
     var saldoAwal: Long,
     var saldo: Long,
-    val lot: IntArray = IntArray(2),
-    val hargaRata: DoubleArray = DoubleArray(2),
+    val lot: IntArray = IntArray(3),
+    val hargaRata: DoubleArray = DoubleArray(3),
     /** Harga tertinggi yang dicapai saham selama posisi ini
      *  dipegang — bahan trailing stop: untung yang sudah besar
      *  dijaga supaya tidak menguap seluruhnya. */
-    val hargaPuncak: DoubleArray = DoubleArray(2),
+    val hargaPuncak: DoubleArray = DoubleArray(3),
     /** Langkah istirahat per saham sesudah bertransaksi: bot
      *  tidak boleh langsung membeli/menjual saham yang sama lagi.
      *  Tanpa ini, bot value memanen ayunan harga ARA<->ARB secara
      *  mekanis dan kekayaannya meledak tidak masuk akal. */
-    val dingin: IntArray = IntArray(2)
+    val dingin: IntArray = IntArray(3)
 )
 
 object DataSaham {
@@ -242,8 +254,19 @@ object DataSaham {
 
     /** Lot awal kolam publik per saham (float yang beredar di
      *  tangan publik anonim). */
-    fun poolAwalLot(s: SahamState): Int =
-        if (s.kode == "BUMI") 600_000 else 15_000
+    fun poolAwalLot(s: SahamState): Int = when (s.kode) {
+        "BUMI" -> 600_000
+        "SPCX" -> 20_000
+        else -> 15_000
+    }
+
+    /** Kas kolam BERSAMA seluruh pasar: satu-satunya pot kas
+     *  publik, dipakai semua saham (lihat SahamState.poolUang).
+     *  Diisi dari gabungan kas awal tiap saham dan dari semua
+     *  pembelian ke kolam; terkuras oleh penjualan ke kolam.
+     *  Tersimpan dengan kunci "kasKolam"; simpanan lama yang
+     *  masih per saham digabungkan sekali saat dimuat. */
+    var kasKolam: Long = 0L
 
     /** Kas awal kolam publik per saham. */
     const val POOL_AWAL_UANG: Long = 12_000_000_000L
@@ -268,9 +291,17 @@ object DataSaham {
         150, 146, 146, 150, 146, 512_000_000L, 76_800_000_000L
     )
 
-    val semua: List<SahamState> get() = listOf(bbca, bumi)
+    /** Saham terbesar di pasar ini — di atas BBCA: harga awal
+     *  Rp 25.000, float kolam 20.000 lot. */
+    val spcx = SahamState(
+        "SPCX", "Space Exploration Technologies Corp.", 150_000_000_000L,
+        25000, 24500, 24500, 25000, 24500, 96_000_000L, 2_400_000_000_000L
+    )
 
-    fun dari(kode: String?): SahamState = if (kode == "BUMI") bumi else bbca
+    val semua: List<SahamState> get() = listOf(bbca, bumi, spcx)
+
+    fun dari(kode: String?): SahamState =
+        semua.firstOrNull { it.kode == kode } ?: bbca
 
     // ===== Bot pedagang & papan peringkat =====
     // Seratus bot berdagang di pasar yang sama dengan pengguna.
@@ -863,7 +894,7 @@ object DataSaham {
             }
             GAYA_KONSERVATIF -> {
                 skorBeli = 0.8 +
-                    (if (s.kode == "BBCA") 1.0 else 0.0) -
+                    (if (s.kode == "BBCA" || s.kode == "SPCX") 1.0 else 0.0) -
                     perubahan * 0.3
                 skorJual = if (plPersen > 25.0) 2.0 else -1.5
             }
@@ -1169,8 +1200,7 @@ object DataSaham {
             // rupiah yang lenyap dari sistem.
             val sisa = b.saldo
             if (sisa > 0) {
-                semua[0].poolUang += sisa - sisa / 2
-                semua[1].poolUang += sisa / 2
+                kasKolam += sisa
             }
             // Abadikan kegugurannya di riwayat SEBELUM slotnya
             // dikosongkan.
@@ -1238,7 +1268,7 @@ object DataSaham {
      *  per saham (lot; positif = ramai membeli, negatif =
      *  ramai menjual). Bahan FOMO para bot: keramaian menular.
      *  Hanya ingatan selama aplikasi berjalan, tidak disimpan. */
-    private val arusTerakhir = IntArray(2)
+    private val arusTerakhir = IntArray(3)
 
     /** Satu langkah perdagangan pasar. KUNCI ANTI-BERAT untuk
      *  100 bot: hanya AKTIF_PER_LANGKAH bot yang mengambil
@@ -1376,6 +1406,13 @@ object DataSaham {
         totalGugur = p.getInt("totalGugur", 0)
         totalRugiGugur = p.getLong("totalRugiGugur", 0L)
         saldoStockNext = p.getLong("saldoStockNext", 0L)
+        // Kas kolam bersama; simpanan versi lama yang masih
+        // per saham digabungkan sekali menjadi pot bersama.
+        kasKolam = if (p.contains("kasKolam")) {
+            p.getLong("kasKolam", 0L)
+        } else {
+            semua.sumOf { p.getLong(it.kode + "_poolUang", POOL_AWAL_UANG) }
+        }
 
         val hariIni = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val tersimpan = p.getString("tanggal", hariIni) ?: hariIni
@@ -1403,7 +1440,6 @@ object DataSaham {
             s.sisaFase = p.getInt(k + "sisaFase", 30)
             s.berita = p.getString(k + "berita", "") ?: ""
             s.poolLot = p.getInt(k + "poolLot", poolAwalLot(s))
-            s.poolUang = p.getLong(k + "poolUang", POOL_AWAL_UANG)
             s.sisaTekanan = p.getFloat(k + "sisaTekanan", 0f).toDouble()
             s.sisaBerita = p.getInt(k + "sisaBerita", 0)
             s.sentimenBerita = p.getInt(k + "sentimenBerita", 0)
@@ -1470,12 +1506,12 @@ object DataSaham {
             e.putInt(k + "sisaFase", s.sisaFase)
             e.putString(k + "berita", s.berita)
             e.putInt(k + "poolLot", s.poolLot)
-            e.putLong(k + "poolUang", s.poolUang)
             e.putFloat(k + "sisaTekanan", s.sisaTekanan.toFloat())
             e.putInt(k + "sisaBerita", s.sisaBerita)
             e.putInt(k + "sentimenBerita", s.sentimenBerita)
             e.putInt(k + "kuatBerita", s.kuatBerita)
         }
+        e.putLong("kasKolam", kasKolam)
         for ((i, b) in bots.withIndex()) {
             e.putString("bot${i}_nama", b.nama)
             e.putInt("bot${i}_gaya", b.gaya)
@@ -1689,11 +1725,11 @@ object DataSaham {
         detikKeAngsuran = 0.0
         bungaPinjaman = 0.0
         skorKredit = 700
+        kasKolam = POOL_AWAL_UANG * semua.size
         for (s in semua) {
             s.lot = 0
             s.hargaRata = 0.0
             s.poolLot = poolAwalLot(s)
-            s.poolUang = POOL_AWAL_UANG
         }
         for ((i, b) in bots.withIndex()) {
             val awalBot = ROSTER_AWAL[i]

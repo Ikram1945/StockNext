@@ -258,6 +258,14 @@
                 android:text="Dimiliki: 0 lot"
                 android:textColor="#8A94A6"
                 android:textSize="12sp" />
+            <TextView
+                android:id="@+id/tvKolamBbca"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Sisa stok kolam: - lot • Kas kolam: -"
+                android:textColor="#8A94A6"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <!-- Baris BUMI -->
@@ -328,6 +336,94 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:text="Dimiliki: 0 lot"
+                android:textColor="#8A94A6"
+                android:textSize="12sp" />
+            <TextView
+                android:id="@+id/tvKolamBumi"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Sisa stok kolam: - lot • Kas kolam: -"
+                android:textColor="#8A94A6"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+
+        <!-- Baris SPCX -->
+        <LinearLayout
+            android:id="@+id/barisSpcx"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="#0D1D3D"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="SPCX"
+                        android:textColor="#FFFFFF"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Space Exploration Technologies Corp."
+                        android:textColor="#8A94A6"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="end"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvHargaSpcx"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="25.000"
+                        android:textColor="#FFFFFF"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvPerubahanSpcx"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="+2,04%"
+                        android:textColor="#16C784"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+            <TextView
+                android:id="@+id/tvPunyaSpcx"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Dimiliki: 0 lot"
+                android:textColor="#8A94A6"
+                android:textSize="12sp" />
+            <TextView
+                android:id="@+id/tvKolamSpcx"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Sisa stok kolam: - lot • Kas kolam: -"
                 android:textColor="#8A94A6"
                 android:textSize="12sp" />
         </LinearLayout>

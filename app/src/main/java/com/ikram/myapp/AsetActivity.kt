@@ -44,6 +44,12 @@ class AsetActivity : AppCompatActivity() {
     private lateinit var tvHargaBumi: TextView
     private lateinit var tvPerubahanBumi: TextView
     private lateinit var tvPunyaBumi: TextView
+    private lateinit var tvKolamBbca: TextView
+    private lateinit var tvKolamBumi: TextView
+    private lateinit var tvHargaSpcx: TextView
+    private lateinit var tvPerubahanSpcx: TextView
+    private lateinit var tvPunyaSpcx: TextView
+    private lateinit var tvKolamSpcx: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private val lokal = Locale("in", "ID")
@@ -126,12 +132,19 @@ class AsetActivity : AppCompatActivity() {
         tvHargaBbca = findViewById(R.id.tvHargaBbca)
         tvPerubahanBbca = findViewById(R.id.tvPerubahanBbca)
         tvPunyaBbca = findViewById(R.id.tvPunyaBbca)
+        tvKolamBbca = findViewById(R.id.tvKolamBbca)
+        tvKolamBumi = findViewById(R.id.tvKolamBumi)
+        tvHargaSpcx = findViewById(R.id.tvHargaSpcx)
+        tvPerubahanSpcx = findViewById(R.id.tvPerubahanSpcx)
+        tvPunyaSpcx = findViewById(R.id.tvPunyaSpcx)
+        tvKolamSpcx = findViewById(R.id.tvKolamSpcx)
         tvHargaBumi = findViewById(R.id.tvHargaBumi)
         tvPerubahanBumi = findViewById(R.id.tvPerubahanBumi)
         tvPunyaBumi = findViewById(R.id.tvPunyaBumi)
 
         findViewById<View>(R.id.barisBbca).setOnClickListener { bukaSaham("BBCA") }
         findViewById<View>(R.id.barisBumi).setOnClickListener { bukaSaham("BUMI") }
+        findViewById<View>(R.id.barisSpcx).setOnClickListener { bukaSaham("SPCX") }
         btnPinjam.setOnClickListener {
             startActivity(Intent(this, PinjamanActivity::class.java))
         }
@@ -211,15 +224,17 @@ class AsetActivity : AppCompatActivity() {
         }
         btnBayarAngsuran.isEnabled = DataSaham.pinjamanAktif
 
-        tampilkanSaham(DataSaham.bbca, tvHargaBbca, tvPerubahanBbca, tvPunyaBbca)
-        tampilkanSaham(DataSaham.bumi, tvHargaBumi, tvPerubahanBumi, tvPunyaBumi)
+        tampilkanSaham(DataSaham.bbca, tvHargaBbca, tvPerubahanBbca, tvPunyaBbca, tvKolamBbca)
+        tampilkanSaham(DataSaham.bumi, tvHargaBumi, tvPerubahanBumi, tvPunyaBumi, tvKolamBumi)
+        tampilkanSaham(DataSaham.spcx, tvHargaSpcx, tvPerubahanSpcx, tvPunyaSpcx, tvKolamSpcx)
     }
 
     private fun tampilkanSaham(
         s: SahamState,
         tvHarga: TextView,
         tvPerubahan: TextView,
-        tvPunya: TextView
+        tvPunya: TextView,
+        tvKolam: TextView
     ) {
         tvHarga.text = formatAngka.format(s.harga)
         val selisih = s.harga - s.prevClose
@@ -250,6 +265,19 @@ class AsetActivity : AppCompatActivity() {
         } else {
             "Dimiliki: 0 lot"
         }
+        // Sisa stok + kas kolam publik (kasnya pot bersama
+        // semua saham): pengguna bisa melihat kolam kosong
+        // atau penuh tanpa menebak.
+        tvKolam.text = "Sisa stok kolam: ${formatAngka.format(s.poolLot)} lot • " +
+            "Kas kolam: ${teksRp(DataSaham.kasKolam)}" +
+            when {
+                s.poolLot <= 0 -> " • STOK HABIS"
+                DataSaham.kasKolam <= 0L -> " • KAS HABIS"
+                else -> ""
+            }
+        tvKolam.setTextColor(
+            if (s.poolLot <= 0 || DataSaham.kasKolam <= 0L) merah else abu
+        )
     }
 
     /** Laporan pasar selama pengguna pergi (mekanisme waktu

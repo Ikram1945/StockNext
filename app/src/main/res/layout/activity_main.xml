@@ -166,6 +166,16 @@
                 android:textColor="#C7CEDA"
                 android:textSize="12sp" />
 
+            <!-- Info kolam publik: sisa stok + kas bersama -->
+            <TextView
+                android:id="@+id/tvKolam"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Kolam publik: sisa stok - lot • kas bersama -"
+                android:textColor="#8A94A6"
+                android:textSize="12sp" />
+
             <!-- Tab bagian -->
             <LinearLayout
                 android:layout_width="match_parent"

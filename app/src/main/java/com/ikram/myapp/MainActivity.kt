@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvKodeSaham: TextView
     private lateinit var tvNamaPerusahaan: TextView
     private lateinit var tvBerita: TextView
+    private lateinit var tvKolam: TextView
     private lateinit var tvHarga: TextView
     private lateinit var tvPerubahan: TextView
     private lateinit var tvWaktuUpdate: TextView
@@ -115,6 +116,7 @@ class MainActivity : AppCompatActivity() {
         tvKodeSaham = findViewById(R.id.tvKodeSaham)
         tvNamaPerusahaan = findViewById(R.id.tvNamaPerusahaan)
         tvBerita = findViewById(R.id.tvBerita)
+        tvKolam = findViewById(R.id.tvKolam)
         tvHarga = findViewById(R.id.tvHarga)
         tvPerubahan = findViewById(R.id.tvPerubahan)
         tvWaktuUpdate = findViewById(R.id.tvWaktuUpdate)
@@ -291,6 +293,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun perbaruiHarga() {
         tvHarga.text = teksAngka(s.harga)
+        tvKolam.text = "Kolam publik: sisa stok " +
+            "${teksAngka(s.poolLot)} lot • kas bersama " +
+            teksRp(DataSaham.kasKolam) +
+            when {
+                s.poolLot <= 0 ->
+                    " • STOK KOLAM HABIS — beli hanya tercocokkan dari peserta lain"
+                DataSaham.kasKolam <= 0L ->
+                    " • KAS KOLAM HABIS — jual hanya tercocokkan ke peserta lain"
+                else -> ""
+            }
 
         val selisih = s.harga - s.prevClose
         val persen = selisih * 100.0 / s.prevClose
