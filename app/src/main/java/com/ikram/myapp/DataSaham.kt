@@ -114,7 +114,7 @@ class BotState(
     var sisaTenorBot: Int = 0,
     /** Langkah tersisa menuju angsuran berikutnya. */
     var tempoBot: Int = 0,
-    /** Gagal bayar berturut-turut; 2x = likuidasi paksa. */
+    /** Gagal bayar berturut-turut; 10x = likuidasi paksa. */
     var gagalBot: Int = 0,
     /** Bunga flat per angsuran pinjaman berjalan ini. */
     var bungaBot: Double = 0.0,
@@ -159,7 +159,7 @@ object DataSaham {
     // Skor kredit (50..1000, awal 700) menentukan limit dan bunga.
     // Bayar angsuran tepat waktu menaikkan skor; gagal bayar
     // menurunkannya; disita menghancurkannya. Satu angsuran jatuh
-    // tempo tiap 60 detik waktu aplikasi berjalan. Gagal bayar 2x
+    // tempo tiap 60 detik waktu aplikasi berjalan. Gagal bayar 10x
     // berturut-turut -> bank menyita semua aset untuk melunasi utang.
     var skorKredit: Int = 700
     var pinjamanAktif: Boolean = false
@@ -391,7 +391,7 @@ object DataSaham {
     /** Jam cicilan bot: berjalan tiap langkah pasar. Bayar
      *  dari saldo; pokok + bunga kembali ke kas StockNext.
      *  Tak mampu bayar: denda 5% dan tunggakan dicatat;
-     *  dua kali berturut-turut = LIKUIDASI paksa, meniru
+     *  sepuluh kali berturut-turut = LIKUIDASI paksa, meniru
      *  aturan penyitaan pinjaman pemain. */
     /** Menjual SEBAGIAN saham bot ke kolam — dari
      *  kepemilikan terbesar dulu, per 100 lot — sampai
@@ -458,12 +458,12 @@ object DataSaham {
                 b.gagalBot++
                 b.utang += bayar * 5 / 100
                 catatPinjaman(b.nama, "GAGAL", bayar)
-                if (b.gagalBot >= 2) likuidasiBot(b)
+                if (b.gagalBot >= 10) likuidasiBot(b)
             }
         }
     }
 
-    /** Likuidasi paksa peminjam yang gagal bayar 2x
+    /** Likuidasi paksa peminjam yang gagal bayar 10x
      *  berturut-turut: seluruh sahamnya dibeli paksa oleh
      *  kolam pada harga pasar (sebesar kas kolam yang ada,
      *  kena fee + admin seperti penjualan biasa), hasilnya
@@ -510,7 +510,7 @@ object DataSaham {
         catatPinjaman(b.nama, "LIKUIDASI", terbayar)
         tambahKabar(
             "⚖️ ${b.nama} gagal membayar cicilan StockNext " +
-                "2x berturut-turut — seluruh sahamnya " +
+                "10x berturut-turut — seluruh sahamnya " +
                 "dilikuidasi paksa. Utang ${rp(utangLama)}, " +
                 "tertagih ${rp(terbayar)}" +
                 if (terbayar < utangLama)
@@ -1492,7 +1492,7 @@ object DataSaham {
         skorKredit = maxOf(50, skorKredit - 60)
         val denda = bayar * 5 / 100
         sisaUtang += denda
-        if (tunggakan >= 2) {
+        if (tunggakan >= 10) {
             // PENYITAAN: semua saham dijual paksa, saldo diambil bank.
             var hasil = saldo
             var nilaiSahamSita = 0L
@@ -2304,6 +2304,10 @@ object DataSaham {
     private fun tambahKabar(baris: String) {
         kabarBot = if (kabarBot.isEmpty()) baris
         else "$kabarBot\n\n$baris"
+        val bagian = kabarBot.split("\n\n")
+        if (bagian.size > 6) {
+            kabarBot = bagian.takeLast(6).joinToString("\n\n")
+        }
     }
 
     /** Urusan akhir langkah: KEMATIAN. Bot yang kekayaannya
@@ -2989,7 +2993,15 @@ object DataSaham {
     private const val MAKS_KEJAR_DETIK = 30L * 24 * 3600
 
     /** Langkah persis maksimum per saham sebelum langkah diperbesar. */
-    private const val MAKS_LANGKAH_PERSIS = 30_000
+    // Batas langkah simulasi persis saat mengejar waktu
+    // kalender: 4.000 langkah (±1 jam 40 menit waktu
+    // pergi). Dulu 30.000 — membuka aplikasi sesudah
+    // berjam-jam offline menjalankan belasan ribu langkah
+    // pasar penuh di layar pembuka dan terasa lag berat.
+    // Pergi lebih lama dari itu dilipat ke langkah besar
+    // (langkahOffline), jadi jumlah putaran simulasi saat
+    // masuk tidak pernah jauh melewati angka ini.
+    private const val MAKS_LANGKAH_PERSIS = 4_000
 
     /** Gulung hari satu saham: harga terakhir jadi patokan hari
      *  baru (prevClose/open/high/low), statistik harian dan mesin
@@ -3049,7 +3061,6 @@ object DataSaham {
         if (selisihDetik > MAKS_KEJAR_DETIK) selisihDetik = MAKS_KEJAR_DETIK
 
         val hargaAwal = semua.associate { it.kode to it.harga }
-        val beritaTerakhir = mutableMapOf<String, String>()
 
         // 1 langkah mesin = 1,5 detik waktu aplikasi.
         val totalLangkah = (selisihDetik * 2 / 3).toInt()
@@ -3073,11 +3084,7 @@ object DataSaham {
                 batasHari = tengahMalamBerikutnya(jamVirtual)
             }
             for (s in semua) {
-                val beritaSebelum = s.berita
                 if (langkah == 1) gerakkanHarga(s) else langkahOffline(s, langkah)
-                if (s.berita.isNotEmpty() && s.berita != beritaSebelum) {
-                    beritaTerakhir[s.kode] = s.berita
-                }
             }
             // Bot ikut bertransaksi selama pengguna pergi.
             langkahBot(langkah)
@@ -3085,6 +3092,10 @@ object DataSaham {
         }
 
         // Susun laporan "selama kamu pergi" untuk pengguna.
+        // SENGAJA RAMPING (perintah pengguna): satu baris
+        // ringkas per saham, tanpa baris berita — dialog
+        // pulang yang panjang membuat masuk aplikasi terasa
+        // berat; rincian berita tetap ada di halaman saham.
         val sb = StringBuilder()
         sb.append("Pasar tetap berjalan selama kamu pergi (")
             .append(durasiTeks(selisihDetik)).append("):")
@@ -3092,13 +3103,11 @@ object DataSaham {
             val awal = hargaAwal[s.kode] ?: s.harga
             val persen = if (awal != 0) (s.harga - awal) * 100.0 / awal else 0.0
             val tanda = if (persen > 0) "+" else ""
-            sb.append("\n\n• ").append(s.kode).append(": ")
+            sb.append("\n• ").append(s.kode).append(": ")
                 .append(rp(awal.toLong())).append(" → ")
                 .append(rp(s.harga.toLong())).append(" (").append(tanda)
                 .append(String.format(Locale("in", "ID"), "%.2f", persen))
                 .append("%)")
-            val b = beritaTerakhir[s.kode]
-            if (b != null) sb.append("\n   📰 ").append(b)
         }
         laporanPulang = sb.toString()
         simpan(c)
