@@ -200,6 +200,7 @@ class StockNextActivity : AppCompatActivity() {
                 "GAGAL" -> "⚠️"
                 "LIKUIDASI" -> "⚖️"
                 "BANGKIT" -> "♻️"
+                "HIBAH" -> "🎁"
                 else -> "•"
             }
             val awal = sb.length
@@ -213,6 +214,7 @@ class StockNextActivity : AppCompatActivity() {
                         "LUNAS" -> hijau
                         "GAGAL", "LIKUIDASI" -> merah
                         "BANGKIT" -> hijau
+                        "HIBAH" -> hijau
                         else -> netral
                     }
                 ), awal, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE

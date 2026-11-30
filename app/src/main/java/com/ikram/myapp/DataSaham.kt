@@ -133,7 +133,25 @@ class BotState(
      *  hidup dari utang ke utang tanpa henti. */
     var dinginPinjam: Int = 0,
     /** Harga rata-rata waran yang dipegang. */
-    var rataWaran: Double = 0.0
+    var rataWaran: Double = 0.0,
+    // ===== Investasi antar bot (bagi hasil) =====
+    /** Indeks bot investor yang mendanai bot ini;
+     *  -1 = tidak ada. */
+    var investorKu: Int = -1,
+    /** Pokok dana investor yang masih harus
+     *  dikembalikan saat hubungan investasi ditutup. */
+    var danaInvestor: Long = 0L,
+    /** Patokan kekayaan (tunai + saham - utang
+     *  StockNext) saat dana masuk / penetapan terakhir:
+     *  laba di atas patokan ini yang dibagi hasilkan. */
+    var kayaAwalInvestasi: Long = 0L,
+    /** Langkah menuju penetapan bagi hasil berikutnya. */
+    var tempoSetel: Int = 0,
+    /** Sudah berapa kali penetapan berjalan. */
+    var setelKe: Int = 0,
+    /** Jeda sesudah hubungan investasi berakhir sebelum
+     *  boleh terlibat lagi (sebagai investor/penerima). */
+    var dinginInvestasi: Int = 0
 )
 
 object DataSaham {
@@ -234,6 +252,11 @@ object DataSaham {
     /** Total bunga pinjaman bot yang sudah diterima
      *  StockNext sepanjang masa (pendapatan banknya). */
     var totalBungaStockNext: Long = 0L
+
+    /** Dividen saham yang diterima PEMAIN sejak laporan
+     *  pulang terakhir; ditampilkan sekali di laporan
+     *  "Selama Kamu Pergi" lalu dikosongkan. */
+    var dividenPemain: Long = 0L
 
     /** Catatan pinjaman bot: entri dipisah ";", kolom
      *  dipisah "|": NAMA|JENIS|JUMLAH|JAM. JENIS = PINJAM /
@@ -1715,6 +1738,11 @@ object DataSaham {
      *  tidak termasuk batas ini (sumber uangnya beda). */
     private const val BATAS_PEMINJAM = 100
 
+    /** Plafon kas subsidi modal (sistem HIBAH): bot aktif
+     *  yang kasnya di bawah ini ditambal berkala dari
+     *  penghasilan StockNext — lihat bagikanSubsidi(). */
+    private const val PLAFON_SUBSIDI = 15_000_000L
+
     /** Biaya transaksi bot (broker + pajak): 0,25% per sisi,
      *  seperti pedagang sungguhan. */
     private const val FEE_BOT = 0.0025
@@ -2426,6 +2454,12 @@ object DataSaham {
         slot.rataWaran = 0.0
         slot.sejakBeli = 0
         slot.dinginPinjam = 0
+        slot.investorKu = -1
+        slot.danaInvestor = 0L
+        slot.kayaAwalInvestasi = 0L
+        slot.tempoSetel = 0
+        slot.setelKe = 0
+        slot.dinginInvestasi = 0
         slot.gagalBot = 0
         slot.tempoBot = 0
         slot.utangPokok = pokok
@@ -2503,6 +2537,30 @@ object DataSaham {
             b.angsuranBot = 0L
             b.sisaTenorBot = 0
             b.gagalBot = 0
+            // Hubungan investasi berakhir bersama
+            // kegugurannya: dana investor yang mendanai
+            // bot ini hangus (risiko investor — klaimnya
+            // junior, tidak ikut antrean sita), dan bot
+            // yang SEDANG didanai oleh bot ini kehilangan
+            // investornya (dananya yang sudah berpindah
+            // menjadi milik mereka; klaimnya gugur).
+            if (b.danaInvestor > 0L || b.investorKu >= 0) {
+                b.investorKu = -1
+                b.danaInvestor = 0L
+                b.kayaAwalInvestasi = 0L
+                b.tempoSetel = 0
+                b.setelKe = 0
+            }
+            val idxMati = bots.indexOf(b)
+            for (o in bots) {
+                if (o.investorKu == idxMati && o !== b) {
+                    o.investorKu = -1
+                    o.danaInvestor = 0L
+                    o.kayaAwalInvestasi = 0L
+                    o.tempoSetel = 0
+                    o.setelKe = 0
+                }
+            }
             // Abadikan kegugurannya di riwayat SEBELUM slotnya
             // dikosongkan.
             catatGugur(b, kekayaanAkhir)
@@ -2669,7 +2727,175 @@ object DataSaham {
         prosesCicilanBot(langkah)
         if (periksaBangkrut()) adaGerakan = true
         if (prosesBangkit()) adaGerakan = true
+        // Subsidi modal berkala (tiap 2.400 langkah) dan
+        // mesin investasi antar bot (bagi hasil).
+        if (hitungLangkah % 2400 == 0) bagikanSubsidi()
+        prosesInvestasi(langkah)
         return adaGerakan
+    }
+
+    // ===== Tiga sistem modal baru (perintah pengguna) =====
+
+    /** SUBSIDI MODAL / HIBAH: dipanggil berkala dari
+     *  langkahBot. StockNext mengalirkan 10% kasnya
+     *  sebagai modal HIBAH — bukan utang, tanpa cicilan —
+     *  ke bot aktif yang kasnya di bawah PLAFON_SUBSIDI,
+     *  dimulai dari yang paling tipis. Bot yang sedang
+     *  berutang atau sedang didanai investor tidak ikut
+     *  (sudah punya saluran modal sendiri); Maker juga
+     *  tidak (mereka petugas, bukan pedagang). Sumbernya
+     *  penghasilan admin StockNext: transfer, bukan uang
+     *  baru. Satu putaran dicatat sebagai satu baris
+     *  HIBAH di catatan StockNext. */
+    private fun bagikanSubsidi() {
+        if (saldoStockNext <= 0L) return
+        val calon = bots.filter {
+            aktifBot(it) && it.gaya != GAYA_MAKER &&
+                it.utang <= 0L && it.danaInvestor <= 0L &&
+                it.saldo < PLAFON_SUBSIDI
+        }.sortedBy { it.saldo }
+        if (calon.isEmpty()) return
+        var sisa = saldoStockNext / 10
+        var total = 0L
+        var penerima = 0
+        for (b in calon) {
+            if (sisa < 1_000_000L) break
+            val tambah = minOf(PLAFON_SUBSIDI - b.saldo, sisa)
+            if (tambah < 1_000_000L) continue
+            b.saldo += tambah
+            sisa -= tambah
+            total += tambah
+            penerima++
+        }
+        if (total <= 0L) return
+        saldoStockNext -= total
+        catatPinjaman("StockNext", "HIBAH", total)
+        tambahKabar(
+            "🎁 StockNext membagikan subsidi modal " +
+                "${rp(total)} ke $penerima bot yang kasnya " +
+                "tipis — hibah, bukan utang."
+        )
+    }
+
+    /** Mesin INVESTASI ANTAR BOT: memajukan jeda dan
+     *  tempo penetapan semua hubungan investasi, lalu
+     *  sesekali (tiap 100 langkah) mencari pasangan baru. */
+    private fun prosesInvestasi(langkah: Int) {
+        for (b in bots) {
+            if (b.dinginInvestasi > 0) {
+                b.dinginInvestasi =
+                    maxOf(0, b.dinginInvestasi - langkah)
+            }
+            if (b.danaInvestor > 0L && b.investorKu >= 0) {
+                b.tempoSetel -= langkah
+                if (b.tempoSetel <= 0) penetapanInvestasi(b)
+            }
+        }
+        if (hitungLangkah % 100 == 0) cariInvestasiBaru()
+    }
+
+    /** Penetapan bagi hasil satu hubungan investasi:
+     *  laba penerima di atas patokan dibagi 30% untuk
+     *  investor (dari tunai penerima; kurang dari itu
+     *  dibayar sebisanya dan sisanya dianggap lunas).
+     *  Hubungan ditutup sesudah 6x penetapan, atau lebih
+     *  cepat bila penerima merugi separuh pokok — saat
+     *  ditutup, pokok dikembalikan sebisa penerima dan
+     *  investor menyerap kekurangannya. */
+    private fun penetapanInvestasi(b: BotState) {
+        val inv = bots.getOrNull(b.investorKu)
+        if (inv == null || !aktifBot(inv) || inv === b) {
+            // Investor hilang/bangkrut: hubungan bubar.
+            // Dana yang sudah berpindah menjadi milik
+            // penerima; klaimnya gugur (risiko investor).
+            b.investorKu = -1
+            b.danaInvestor = 0L
+            b.kayaAwalInvestasi = 0L
+            b.tempoSetel = 0
+            b.setelKe = 0
+            return
+        }
+        val patokan = kekayaanBot(b) + b.danaInvestor
+        val delta = patokan - b.kayaAwalInvestasi
+        b.setelKe++
+        var tutup = b.setelKe >= 6
+        if (delta > 0L) {
+            val bagi = delta * 30 / 100
+            val bayar = minOf(bagi, b.saldo)
+            if (bayar > 0L) {
+                b.saldo -= bayar
+                inv.saldo += bayar
+            }
+            b.kayaAwalInvestasi = patokan
+        } else if (delta <= -b.danaInvestor / 2) {
+            tutup = true
+        }
+        if (tutup) {
+            val pokok = b.danaInvestor
+            val kembali = minOf(pokok, b.saldo)
+            if (kembali > 0L) {
+                b.saldo -= kembali
+                inv.saldo += kembali
+            }
+            tambahKabar(
+                "🤝 Investasi ${inv.nama} ke ${b.nama} " +
+                    "ditutup: pokok ${rp(pokok)}, kembali " +
+                    "${rp(kembali)}."
+            )
+            b.investorKu = -1
+            b.danaInvestor = 0L
+            b.kayaAwalInvestasi = 0L
+            b.tempoSetel = 0
+            b.setelKe = 0
+            b.dinginInvestasi = 300
+            inv.dinginInvestasi = 300
+        } else {
+            b.tempoSetel = 200
+        }
+    }
+
+    /** Mencari SATU pasangan investasi baru: penerima =
+     *  bot aktif miskin tunai (di bawah Rp 10jt) yang
+     *  tidak berutang, tidak sedang didanai, dan belum
+     *  sekarat (kekayaannya masih di atas 2x ambang
+     *  bangkrut); investor = bot aktif berkas tebal
+     *  (tunai minimal Rp 50jt dan minimal separuh
+     *  kekayaannya) yang belum mendanai siapa pun.
+     *  Dana = 20% tunai investor, maksimal Rp 100jt,
+     *  minimal Rp 10jt. Maksimal 30 hubungan berjalan. */
+    private fun cariInvestasiBaru() {
+        if (bots.count { it.danaInvestor > 0L } >= 30) return
+        val penerima = bots.withIndex().firstOrNull { (_, b) ->
+            aktifBot(b) && b.gaya != GAYA_MAKER &&
+                b.utang <= 0L && b.danaInvestor <= 0L &&
+                b.investorKu < 0 && b.dinginInvestasi <= 0 &&
+                b.saldo < 10_000_000L &&
+                kekayaanBot(b) >
+                    maxOf(7_500_000L, b.saldoAwal / 20) * 2
+        } ?: return
+        val investor = bots.withIndex().firstOrNull { (i, b) ->
+            i != penerima.index && aktifBot(b) &&
+                b.gaya != GAYA_MAKER && b.dinginInvestasi <= 0 &&
+                bots.none { it.investorKu == i } &&
+                b.saldo >= 50_000_000L &&
+                b.saldo >= kekayaanBot(b) / 2
+        } ?: return
+        val dana = minOf(investor.value.saldo / 5, 100_000_000L)
+        if (dana < 10_000_000L) return
+        investor.value.saldo -= dana
+        penerima.value.saldo += dana
+        penerima.value.investorKu = investor.index
+        penerima.value.danaInvestor = dana
+        penerima.value.kayaAwalInvestasi =
+            kekayaanBot(penerima.value) + dana
+        penerima.value.tempoSetel = 200
+        penerima.value.setelKe = 0
+        tambahKabar(
+            "🤝 ${investor.value.nama} menanam modal " +
+                "${rp(dana)} ke ${penerima.value.nama} — " +
+                "bagi hasil 30% dari laba, pokok kembali " +
+                "saat hubungan ditutup."
+        )
     }
 
     // ===== Papan peringkat =====
@@ -2685,9 +2911,11 @@ object DataSaham {
             total += b.lot[idx] * 100L * s.harga
         }
         // Kekayaan BERSIH: dikurangi utang StockNext yang
-        // masih berjalan (seperti kekayaan pemain dikurangi
-        // utang banknya).
-        return total - b.utang
+        // masih berjalan DAN pokok dana investor yang
+        // masih harus dikembalikan (seperti kekayaan
+        // pemain dikurangi utang banknya) — dana investor
+        // tidak membuat bot terlihat kaya semu.
+        return total - b.utang - b.danaInvestor
     }
 
     /** Satu baris papan peringkat. */
@@ -2762,6 +2990,7 @@ object DataSaham {
         totalRugiGugur = p.getLong("totalRugiGugur", 0L)
         saldoStockNext = p.getLong("saldoStockNext", 0L)
         totalBungaStockNext = p.getLong("totalBungaStockNext", 0L)
+        dividenPemain = p.getLong("dividenPemain", 0L)
         catatanPinjaman = p.getString("catatanPinjaman", "") ?: ""
         waranFase = p.getInt("waranFase", FASE_PRAPESAN)
         pasarTutup = p.getBoolean("pasarTutup", false)
@@ -2863,6 +3092,12 @@ object DataSaham {
             b.lotWaran = p.getInt("bot${i}_lotWaran", 0)
             b.dinginPinjam = p.getInt("bot${i}_dinginPinjam", 0)
             b.rataWaran = p.getFloat("bot${i}_rataWaran", 0f).toDouble()
+            b.investorKu = p.getInt("bot${i}_investorKu", -1)
+            b.danaInvestor = p.getLong("bot${i}_danaInvestor", 0L)
+            b.kayaAwalInvestasi = p.getLong("bot${i}_kayaAwalInvestasi", 0L)
+            b.tempoSetel = p.getInt("bot${i}_tempoSetel", 0)
+            b.setelKe = p.getInt("bot${i}_setelKe", 0)
+            b.dinginInvestasi = p.getInt("bot${i}_dinginInvestasi", 0)
             for ((idx, s) in semua.withIndex()) {
                 b.lot[idx] = p.getInt("bot${i}_${s.kode}_lot", 0)
                 b.hargaRata[idx] =
@@ -2961,6 +3196,7 @@ object DataSaham {
         e.putLong("totalRugiGugur", totalRugiGugur)
         e.putLong("saldoStockNext", saldoStockNext)
         e.putLong("totalBungaStockNext", totalBungaStockNext)
+        e.putLong("dividenPemain", dividenPemain)
         e.putString("catatanPinjaman", catatanPinjaman)
         e.putInt("waranFase", waranFase)
         e.putBoolean("pasarTutup", pasarTutup)
@@ -3027,6 +3263,12 @@ object DataSaham {
             e.putInt("bot${i}_lotWaran", b.lotWaran)
             e.putInt("bot${i}_dinginPinjam", b.dinginPinjam)
             e.putFloat("bot${i}_rataWaran", b.rataWaran.toFloat())
+            e.putInt("bot${i}_investorKu", b.investorKu)
+            e.putLong("bot${i}_danaInvestor", b.danaInvestor)
+            e.putLong("bot${i}_kayaAwalInvestasi", b.kayaAwalInvestasi)
+            e.putInt("bot${i}_tempoSetel", b.tempoSetel)
+            e.putInt("bot${i}_setelKe", b.setelKe)
+            e.putInt("bot${i}_dinginInvestasi", b.dinginInvestasi)
             for ((idx, s) in semua.withIndex()) {
                 e.putInt("bot${i}_${s.kode}_lot", b.lot[idx])
                 e.putFloat(
@@ -3100,6 +3342,43 @@ object DataSaham {
         s.sisaBerita = 0
         s.sentimenBerita = 0
         s.kuatBerita = 0
+        // Hari baru = hari dividen untuk saham ini.
+        bayarDividen(s, semua.indexOf(s))
+    }
+
+    /** DIVIDEN (sistem modal baru, perintah pengguna):
+     *  tiap gulung hari, pemegang saham ini — bot dan
+     *  pemain — menerima dividen tunai 0,2% dari nilai
+     *  posisi mereka, dibayar dari kas kolam (uang
+     *  perusahaan yang dibagikan ke pemegang saham;
+     *  transfer, bukan uang baru). Bila kas kolam tidak
+     *  cukup untuk tarif penuh, semua menerima tarif
+     *  yang sama lebih kecil secara proporsional —
+     *  kas kolam tidak pernah dipaksa negatif. */
+    private fun bayarDividen(s: SahamState, idx: Int) {
+        if (idx < 0 || s.harga <= 0) return
+        val nilaiPerLot = s.harga * 100L
+        var totalLot = s.lot
+        for (b in bots) if (aktifBot(b)) totalLot += b.lot[idx]
+        if (totalLot <= 0) return
+        val seharusnya = totalLot * nilaiPerLot * 2 / 1000
+        if (seharusnya <= 0L) return
+        val perLot = minOf(seharusnya, kasKolam) / totalLot
+        if (perLot <= 0L) return
+        var terbayar = 0L
+        if (s.lot > 0) {
+            val d = perLot * s.lot
+            saldo += d
+            dividenPemain += d
+            terbayar += d
+        }
+        for (b in bots) {
+            if (!aktifBot(b) || b.lot[idx] <= 0) continue
+            val d = perLot * b.lot[idx]
+            b.saldo += d
+            terbayar += d
+        }
+        kasKolam -= terbayar
     }
 
     /** Epoch milidetik tengah malam berikutnya sesudah `dari`. */
@@ -3189,6 +3468,11 @@ object DataSaham {
                 .append(String.format(Locale("in", "ID"), "%.2f", persen))
                 .append("%)")
         }
+        if (dividenPemain > 0L) {
+            sb.append("\n💰 Dividen saham diterima: ")
+                .append(rp(dividenPemain))
+            dividenPemain = 0L
+        }
         laporanPulang = sb.toString()
         simpan(c)
     }
@@ -3268,6 +3552,12 @@ object DataSaham {
             b.dinginPinjam = 0
             b.lotWaran = 0
             b.rataWaran = 0.0
+            b.investorKu = -1
+            b.danaInvestor = 0L
+            b.kayaAwalInvestasi = 0L
+            b.tempoSetel = 0
+            b.setelKe = 0
+            b.dinginInvestasi = 0
         }
         // Modal semua bot yang ditambahkan belakangan
         // (indeks >= 100: Maker dan bot lanjutan) diambil
@@ -3292,6 +3582,7 @@ object DataSaham {
         totalBangkit = 0
         saldoStockNext = 0L
         totalBungaStockNext = 0L
+        dividenPemain = 0L
         catatanPinjaman = ""
         lotWaran = 0
         rataWaran = 0.0
