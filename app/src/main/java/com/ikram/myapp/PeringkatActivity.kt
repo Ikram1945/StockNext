@@ -109,7 +109,18 @@ class PeringkatActivity : AppCompatActivity() {
                 "${daftar.size} peserta • Kekayaan bersih " +
                 teksRp(saya.kekayaan)
         }
-        tvPapan.text = susunPapan(daftar)
+        // Papan menampilkan 200 teratas saja (perintah
+        // pengguna). Pemain yang berada di luar 200 tetap
+        // ditampilkan sebagai baris penutup sesudah
+        // pemisah, dengan nomor peringkat aslinya —
+        // tidak ada yang hilang dari papannya sendiri.
+        val tampil = daftar.take(200)
+            .mapIndexed { i, p -> (i + 1) to p }
+            .toMutableList()
+        if (posisiku >= 200) {
+            tampil.add((posisiku + 1) to daftar[posisiku])
+        }
+        tvPapan.text = susunPapan(tampil)
     }
 
     /** Menyusun papan sebagai satu teks berformat: tiap
@@ -118,18 +129,26 @@ class PeringkatActivity : AppCompatActivity() {
      *  berjalan berwarna (lebih kecil). Baris pengguna diberi
      *  bintang dan nama keemasan. */
     private fun susunPapan(
-        daftar: List<DataSaham.PesertaPeringkat>
+        daftar: List<Pair<Int, DataSaham.PesertaPeringkat>>
     ): SpannableStringBuilder {
         val sb = SpannableStringBuilder()
-        for ((i, p) in daftar.withIndex()) {
-            if (i > 0) sb.append("\n\n")
+        for ((urutan, pasangan) in daftar.withIndex()) {
+            val (peringkat, p) = pasangan
+            if (urutan > 0) {
+                // Peringkat yang melompat berarti baris
+                // pemain di luar 200 teratas: beri pemisah.
+                sb.append(
+                    if (peringkat != urutan + 1) "\n\n⋯\n\n"
+                    else "\n\n"
+                )
+            }
 
             // Baris 1: medali/peringkat + nama, tebal.
-            val medali = when (i) {
-                0 -> "🥇"
-                1 -> "🥈"
-                2 -> "🥉"
-                else -> "#${i + 1}"
+            val medali = when (peringkat) {
+                1 -> "🥇"
+                2 -> "🥈"
+                3 -> "🥉"
+                else -> "#$peringkat"
             }
             val awal1 = sb.length
             sb.append("$medali ${if (p.pemain) "⭐ " else ""}${p.nama}")
