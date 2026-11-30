@@ -51,6 +51,10 @@ class AsetActivity : AppCompatActivity() {
     private lateinit var tvPerubahanSpcx: TextView
     private lateinit var tvPunyaSpcx: TextView
     private lateinit var tvKolamSpcx: TextView
+    private lateinit var tvHargaSnxt: TextView
+    private lateinit var tvPerubahanSnxt: TextView
+    private lateinit var tvPunyaSnxt: TextView
+    private lateinit var tvKolamSnxt: TextView
     private lateinit var btnWaran: MaterialButton
 
     /** Pemuatan awal (termasuk pengejaran waktu offline)
@@ -200,6 +204,10 @@ class AsetActivity : AppCompatActivity() {
         tvPerubahanSpcx = findViewById(R.id.tvPerubahanSpcx)
         tvPunyaSpcx = findViewById(R.id.tvPunyaSpcx)
         tvKolamSpcx = findViewById(R.id.tvKolamSpcx)
+        tvHargaSnxt = findViewById(R.id.tvHargaSnxt)
+        tvPerubahanSnxt = findViewById(R.id.tvPerubahanSnxt)
+        tvPunyaSnxt = findViewById(R.id.tvPunyaSnxt)
+        tvKolamSnxt = findViewById(R.id.tvKolamSnxt)
         tvHargaBumi = findViewById(R.id.tvHargaBumi)
         tvPerubahanBumi = findViewById(R.id.tvPerubahanBumi)
         tvPunyaBumi = findViewById(R.id.tvPunyaBumi)
@@ -207,6 +215,7 @@ class AsetActivity : AppCompatActivity() {
         findViewById<View>(R.id.barisBbca).setOnClickListener { bukaSaham("BBCA") }
         findViewById<View>(R.id.barisBumi).setOnClickListener { bukaSaham("BUMI") }
         findViewById<View>(R.id.barisSpcx).setOnClickListener { bukaSaham("SPCX") }
+        findViewById<View>(R.id.barisSnxt).setOnClickListener { bukaSaham("SNXT") }
         btnPinjam.setOnClickListener {
             startActivity(Intent(this, PinjamanActivity::class.java))
         }
@@ -314,6 +323,7 @@ class AsetActivity : AppCompatActivity() {
         tampilkanSaham(DataSaham.bbca, tvHargaBbca, tvPerubahanBbca, tvPunyaBbca, tvKolamBbca)
         tampilkanSaham(DataSaham.bumi, tvHargaBumi, tvPerubahanBumi, tvPunyaBumi, tvKolamBumi)
         tampilkanSaham(DataSaham.spcx, tvHargaSpcx, tvPerubahanSpcx, tvPunyaSpcx, tvKolamSpcx)
+        tampilkanSaham(DataSaham.snxt, tvHargaSnxt, tvPerubahanSnxt, tvPunyaSnxt, tvKolamSnxt)
     }
 
     private fun tampilkanSaham(

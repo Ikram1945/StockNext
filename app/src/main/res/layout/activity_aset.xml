@@ -502,6 +502,92 @@
                     android:textColor="#8A94A6"
                     android:textSize="11sp" />
             </LinearLayout>
+            <LinearLayout
+                android:id="@+id/barisSnxt"
+                android:layout_width="172dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:background="#0D1D3D"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
+                        android:background="#8C6D1F"
+                        android:gravity="center"
+                        android:text="SN"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="SNXT"
+                            android:textColor="#FFFFFF"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="StockNext Tbk. — saham rumah"
+                            android:textColor="#8A94A6"
+                            android:textSize="10sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvHargaSnxt"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="2.500"
+                    android:textColor="#FFFFFF"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvPerubahanSnxt"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="+2,04%"
+                    android:textColor="#16C784"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvPunyaSnxt"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Dimiliki: 0 lot"
+                    android:textColor="#8A94A6"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvKolamSnxt"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Sisa stok kolam: - lot • Kas kolam: -"
+                    android:textColor="#8A94A6"
+                    android:textSize="11sp" />
+            </LinearLayout>
             </LinearLayout>
         </HorizontalScrollView>
 

@@ -90,17 +90,17 @@ class BotState(
     var gaya: Int,
     var saldoAwal: Long,
     var saldo: Long,
-    val lot: IntArray = IntArray(3),
-    val hargaRata: DoubleArray = DoubleArray(3),
+    val lot: IntArray = IntArray(4),
+    val hargaRata: DoubleArray = DoubleArray(4),
     /** Harga tertinggi yang dicapai saham selama posisi ini
      *  dipegang — bahan trailing stop: untung yang sudah besar
      *  dijaga supaya tidak menguap seluruhnya. */
-    val hargaPuncak: DoubleArray = DoubleArray(3),
+    val hargaPuncak: DoubleArray = DoubleArray(4),
     /** Langkah istirahat per saham sesudah bertransaksi: bot
      *  tidak boleh langsung membeli/menjual saham yang sama lagi.
      *  Tanpa ini, bot value memanen ayunan harga ARA<->ARB secara
      *  mekanis dan kekayaannya meledak tidak masuk akal. */
-    val dingin: IntArray = IntArray(3),
+    val dingin: IntArray = IntArray(4),
     // ===== Pinjaman dari StockNext (bank para bot) =====
     /** Sisa utang TOTAL ke StockNext (pokok + bunga flat
      *  yang sudah dibebankan di muka, seperti pinjaman
@@ -262,6 +262,15 @@ object DataSaham {
      *  StockNext sepanjang masa (pendapatan banknya). */
     var totalBungaStockNext: Long = 0L
 
+    /** Posisi rumah StockNext di sahamnya sendiri
+     *  (SNXT): lot yang dipegang + harga rata-rata
+     *  belinya. Kas yang sedang tertanam di sini TIDAK
+     *  bisa dipinjamkan — itulah konsekuensi yang
+     *  diminta pengguna: kas pinjaman boleh ikut
+     *  berdagang, tapi hanya di saham ini. */
+    var lotStockNext: Int = 0
+    var rataStockNext: Double = 0.0
+
     /** Dividen saham yang diterima PEMAIN sejak laporan
      *  pulang terakhir; ditampilkan sekali di laporan
      *  "Selama Kamu Pergi" lalu dikosongkan. */
@@ -419,6 +428,86 @@ object DataSaham {
                     "${tenor}x)."
             )
         }
+    }
+
+    /** STOCKNEXT IKUT BERDAGANG — hanya di sahamnya
+     *  sendiri, SNXT (perintah pengguna). Kas rumah
+     *  adalah kas yang sama dengan kas pinjaman: uang
+     *  yang tertanam sebagai lot SNXT tidak bisa
+     *  dipinjamkan selama tertanam, jadi rumah menjaga
+     *  disiplinnya sendiri:
+     *  - BELI bertahap menuju posisi paling banyak 30%
+     *    dari kekayaan rumah (kas + nilai posisi), maks
+     *    5% kas per langkah — 70% kas selalu siaga
+     *    untuk pinjaman, subsidi, dan kebangkitan.
+     *  - JUAL memanen untung bila harga >= 20% di atas
+     *    harga rata-rata belinya, atau menipiskan
+     *    posisi yang kegemukan (> 45% kekayaan rumah).
+     *  Lawannya kolam publik seperti peserta lain
+     *  (arusnya ikut menekan harga), tanpa biaya
+     *  transaksi/admin — ini rumah berdagang di
+     *  rumahnya sendiri. Semua arusnya perpindahan:
+     *  kas StockNext <-> kas kolam. */
+    private fun niatStockNext(langkah: Int): Boolean {
+        val s = snxt
+        val hargaLot = s.harga.toLong() * 100L
+        if (hargaLot <= 0L) return false
+        val nilaiPosisi = lotStockNext.toLong() * hargaLot
+        val totalRumah = saldoStockNext + nilaiPosisi
+        if (totalRumah <= 0L) return false
+        val skala = minOf(langkah, 8)
+        if (lotStockNext > 0 &&
+            ((rataStockNext > 0.0 &&
+                s.harga >= rataStockNext * 1.20) ||
+                nilaiPosisi > totalRumah * 45 / 100)
+        ) {
+            val mampu = (s.poolUang / hargaLot).toInt()
+            val lot = minOf(
+                lotStockNext, mampu,
+                batasOrder(s) * skala
+            )
+            if (lot <= 0) return false
+            val nilai = hargaLot * lot
+            saldoStockNext += nilai
+            s.poolUang -= nilai
+            s.poolLot += lot
+            lotStockNext -= lot
+            if (lotStockNext <= 0) rataStockNext = 0.0
+            s.sisaTekanan -= lot / kedalaman(s)
+            terapkanTekanan(s)
+            catatAktivitas(
+                "StockNext", "JUAL", s.kode, lot, s.harga
+            )
+            return true
+        }
+        val sasaran = totalRumah * 30 / 100
+        if (nilaiPosisi < sasaran && saldoStockNext > hargaLot) {
+            val lot = minOf(
+                ((sasaran - nilaiPosisi) / hargaLot).toInt(),
+                (saldoStockNext * 5 / 100 / hargaLot).toInt() *
+                    skala,
+                batasOrder(s) * skala,
+                s.poolLot,
+                (saldoStockNext / hargaLot).toInt()
+            )
+            if (lot <= 0) return false
+            val nilai = hargaLot * lot
+            rataStockNext = if (lotStockNext > 0) {
+                (rataStockNext * lotStockNext +
+                    s.harga * lot) / (lotStockNext + lot)
+            } else s.harga.toDouble()
+            saldoStockNext -= nilai
+            s.poolUang += nilai
+            s.poolLot -= lot
+            lotStockNext += lot
+            s.sisaTekanan += lot / kedalaman(s)
+            terapkanTekanan(s)
+            catatAktivitas(
+                "StockNext", "BELI", s.kode, lot, s.harga
+            )
+            return true
+        }
+        return false
     }
 
     /** Jam cicilan bot: berjalan tiap langkah pasar. Bayar
@@ -1308,6 +1397,7 @@ object DataSaham {
     fun poolAwalLot(s: SahamState): Int = when (s.kode) {
         "BUMI" -> 600_000
         "SPCX" -> 20_000
+        "SNXT" -> 100_000
         else -> 15_000
     }
 
@@ -1372,7 +1462,16 @@ object DataSaham {
         25000, 24500, 24500, 25000, 24500, 96_000_000L, 2_400_000_000_000L
     )
 
-    val semua: List<SahamState> get() = listOf(bbca, bumi, spcx)
+    /** Saham milik StockNext sendiri (perintah
+     *  pengguna): satu-satunya saham tempat kas
+     *  StockNext ikut berdagang — lihat niatStockNext.
+     *  Harga awal Rp 2.500, float kolam 100.000 lot. */
+    val snxt = SahamState(
+        "SNXT", "StockNext Tbk.", 50_000_000_000L,
+        2500, 2450, 2450, 2500, 2450, 20_000_000L, 50_000_000_000L
+    )
+
+    val semua: List<SahamState> get() = listOf(bbca, bumi, spcx, snxt)
 
     fun dari(kode: String?): SahamState =
         semua.firstOrNull { it.kode == kode } ?: bbca
@@ -2703,7 +2802,7 @@ object DataSaham {
      *  per saham (lot; positif = ramai membeli, negatif =
      *  ramai menjual). Bahan FOMO para bot: keramaian menular.
      *  Hanya ingatan selama aplikasi berjalan, tidak disimpan. */
-    private val arusTerakhir = IntArray(3)
+    private val arusTerakhir = IntArray(4)
 
     /** Satu langkah perdagangan pasar. KUNCI ANTI-BERAT untuk
      *  100 bot: hanya AKTIF_PER_LANGKAH bot yang mengambil
@@ -2832,6 +2931,7 @@ object DataSaham {
                 arusTerakhir[idx] = arusTerakhir[idx] / 2
             }
         }
+        if (niatStockNext(langkah)) adaGerakan = true
         if (langkahWaran(langkah)) adaGerakan = true
         prosesCicilanBot(langkah)
         if (periksaBangkrut(langkah)) adaGerakan = true
@@ -3099,6 +3199,8 @@ object DataSaham {
         totalRugiGugur = p.getLong("totalRugiGugur", 0L)
         saldoStockNext = p.getLong("saldoStockNext", 0L)
         totalBungaStockNext = p.getLong("totalBungaStockNext", 0L)
+        lotStockNext = p.getInt("lotStockNext", 0)
+        rataStockNext = p.getFloat("rataStockNext", 0f).toDouble()
         dividenPemain = p.getLong("dividenPemain", 0L)
         catatanPinjaman = p.getString("catatanPinjaman", "") ?: ""
         waranFase = p.getInt("waranFase", FASE_PRAPESAN)
@@ -3307,6 +3409,8 @@ object DataSaham {
         e.putLong("totalRugiGugur", totalRugiGugur)
         e.putLong("saldoStockNext", saldoStockNext)
         e.putLong("totalBungaStockNext", totalBungaStockNext)
+        e.putInt("lotStockNext", lotStockNext)
+        e.putFloat("rataStockNext", rataStockNext.toFloat())
         e.putLong("dividenPemain", dividenPemain)
         e.putString("catatanPinjaman", catatanPinjaman)
         e.putInt("waranFase", waranFase)
@@ -3473,6 +3577,10 @@ object DataSaham {
         val nilaiPerLot = s.harga * 100L
         var totalLot = s.lot
         for (b in bots) if (aktifBot(b)) totalLot += b.lot[idx]
+        // Rumah StockNext adalah pemegang saham SNXT
+        // juga: lotnya ikut dihitung dan dividennya
+        // kembali ke kas StockNext.
+        if (s.kode == "SNXT") totalLot += lotStockNext
         if (totalLot <= 0) return
         val seharusnya = totalLot * nilaiPerLot * 2 / 1000
         if (seharusnya <= 0L) return
@@ -3489,6 +3597,11 @@ object DataSaham {
             if (!aktifBot(b) || b.lot[idx] <= 0) continue
             val d = perLot * b.lot[idx]
             b.saldo += d
+            terbayar += d
+        }
+        if (s.kode == "SNXT" && lotStockNext > 0) {
+            val d = perLot * lotStockNext
+            saldoStockNext += d
             terbayar += d
         }
         kasKolam -= terbayar
@@ -3707,6 +3820,8 @@ object DataSaham {
         totalBangkit = 0
         saldoStockNext = 0L
         totalBungaStockNext = 0L
+        lotStockNext = 0
+        rataStockNext = 0.0
         dividenPemain = 0L
         catatanPinjaman = ""
         lotWaran = 0

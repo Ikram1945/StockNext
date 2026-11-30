@@ -105,7 +105,13 @@ class StockNextActivity : AppCompatActivity() {
                 "Piutang beredar: ${teksRp(DataSaham.totalPiutang())} " +
                 "(${peminjam.size} peminjam)\n" +
                 "Total bunga diterima: " +
-                teksRp(DataSaham.totalBungaStockNext)
+                teksRp(DataSaham.totalBungaStockNext) +
+                "\nPosisi saham SNXT: " +
+                "${DataSaham.lotStockNext} lot" +
+                if (DataSaham.lotStockNext > 0) {
+                    " (rata-rata beli " +
+                        teksRp(DataSaham.rataStockNext.toLong()) + ")"
+                } else 
         tvPeminjam.text = susunPeminjam(peminjam)
         tvCatatan.text = susunCatatan(DataSaham.daftarCatatanPinjaman())
     }
