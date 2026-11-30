@@ -53,6 +53,16 @@ class AsetActivity : AppCompatActivity() {
     private lateinit var tvKolamSpcx: TextView
     private lateinit var btnWaran: MaterialButton
 
+    /** Pemuatan awal (termasuk pengejaran waktu offline)
+     *  sudah selesai dan tampilan utama sudah terikat.
+     *  Selama false, layar memuat yang tampil dan tidak
+     *  ada yang boleh menyentuh DataSaham / tampilan. */
+    private var sudahMuat = false
+
+    /** Aktivitas sedang tampil di depan (untuk menyalakan
+     *  mesin harga hanya pada saat yang benar). */
+    private var sedangTampil = false
+
     private val handler = Handler(Looper.getMainLooper())
     private val lokal = Locale("in", "ID")
     private val formatAngka = NumberFormat.getIntegerInstance(lokal)
@@ -124,8 +134,53 @@ class AsetActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_aset)
+        // LAYAR MEMUAT: muat() — apalagi pengejaran waktu
+        // sesudah pergi lama — dulu berjalan di utas utama
+        // dan membuat aplikasi tampak membeku/stuck.
+        // Sekarang layar ini tampil lebih dulu, pekerjaan
+        // beratnya berjalan di utas latar, dan tampilan
+        // utama dipasang sesudahnya.
+        setContentView(R.layout.activity_memuat)
+        val terakhir = getSharedPreferences("saham", MODE_PRIVATE)
+            .getLong("terakhirAktif", 0L)
+        val pergiMenit = if (terakhir > 0L) {
+            (System.currentTimeMillis() - terakhir) / 60_000L
+        } else 0L
+        findViewById<TextView>(R.id.tvStatusMemuat).text =
+            if (pergiMenit >= 120) {
+                "Mensimulasikan pasar selama kamu pergi " +
+                    "(±${pergiMenit / 60} jam " +
+                    "${pergiMenit % 60} menit)…"
+            } else if (pergiMenit >= 2) {
+                "Mensimulasikan pasar selama kamu pergi " +
+                    "(±$pergiMenit menit)…"
+            } else {
+                "Memuat pasar…"
+            }
+        Thread {
+            DataSaham.muat(this)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    return@runOnUiThread
+                }
+                setContentView(R.layout.activity_aset)
+                ikatTampilan()
+                sudahMuat = true
+                tampilkan()
+                perbaruiBeritaPasar()
+                tampilkanLaporanPulang()
+                if (sedangTampil) {
+                    handler.removeCallbacks(mesinHarga)
+                    handler.post(mesinHarga)
+                }
+            }
+        }.start()
+    }
 
+    /** Mengikat semua elemen tampilan utama dan pendengar
+     *  ketuknya — dulu langsung di onCreate, sekarang
+     *  dipanggil sesudah pemuatan latar selesai. */
+    private fun ikatTampilan() {
         tvTotalAset = findViewById(R.id.tvTotalAset)
         tvSaldoAset = findViewById(R.id.tvSaldoAset)
         tvNilaiSaham = findViewById(R.id.tvNilaiSaham)
@@ -178,15 +233,15 @@ class AsetActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btnResetAset).setOnClickListener {
             resetAset()
         }
-
-        DataSaham.muat(this)
-        tampilkan()
-        perbaruiBeritaPasar()
-        tampilkanLaporanPulang()
     }
 
     override fun onResume() {
         super.onResume()
+        sedangTampil = true
+        // Layar memuat masih bekerja: jangan sentuh apa
+        // pun — penyelesaian utas latar yang akan
+        // memasang tampilan dan menyalakan mesin harga.
+        if (!sudahMuat) return
         DataSaham.muat(this)
         tampilkan()
         perbaruiBeritaPasar()
@@ -195,8 +250,12 @@ class AsetActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        sedangTampil = false
         handler.removeCallbacks(mesinHarga)
-        DataSaham.simpan(this)
+        // Selama pemuatan belum selesai JANGAN menyimpan:
+        // keadaan di memori masih kosong/bawaan dan akan
+        // menimpa simpanan asli pengguna.
+        if (sudahMuat) DataSaham.simpan(this)
         super.onPause()
     }
 

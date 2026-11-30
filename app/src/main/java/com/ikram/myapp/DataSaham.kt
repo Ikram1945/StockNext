@@ -151,7 +151,16 @@ class BotState(
     var setelKe: Int = 0,
     /** Jeda sesudah hubungan investasi berakhir sebelum
      *  boleh terlibat lagi (sebagai investor/penerima). */
-    var dinginInvestasi: Int = 0
+    var dinginInvestasi: Int = 0,
+    // ===== Aturan bertahan hidup =====
+    /** Langkah berturut-turut yang sudah dijalani di
+     *  bawah ambang bangkrut. Gugur hanya sesudah masa
+     *  tenggang 300 langkah tanpa pulih — lihat
+     *  periksaBangkrut(). */
+    var tenggangBangkrut: Int = 0,
+    /** Pinjaman berjalan ini sudah pernah direstruk-
+     *  turisasi (tenor diperpanjang di gagal ke-5)? */
+    var sudahRestruk: Boolean = false
 )
 
 object DataSaham {
@@ -399,6 +408,7 @@ object DataSaham {
         b.sisaTenorBot = tenor
         b.tempoBot = TEMPO_CICILAN_BOT
         b.gagalBot = 0
+        b.sudahRestruk = false
         b.bungaBot = bunga
         catatPinjaman(b.nama, "PINJAM", cair)
         if (cair >= 50_000_000L) {
@@ -449,6 +459,20 @@ object DataSaham {
     }
 
     private fun prosesCicilanBot(langkah: Int) {
+        // MORATORIUM PASAR (aturan bertahan hidup):
+        // bila rata-rata perubahan harian ketiga saham
+        // jatuh -15% atau lebih dalam, seluruh jam
+        // cicilan BERHENTI hari itu — tidak ada angsuran
+        // jatuh tempo, tidak ada gagal, tidak ada denda.
+        // Menagih di tengah kepanikan memaksa bot menjual
+        // ke harga jatuh dan menyeret bot lain ikut mati;
+        // tagihannya tidak hilang, hanya menunggu pasar
+        // bernapas.
+        val rataPerubahan = semua.sumOf {
+            (it.harga - it.prevClose).toDouble() /
+                maxOf(1, it.prevClose)
+        } / semua.size
+        if (rataPerubahan <= -0.15) return
         for (b in bots) {
             if (!aktifBot(b) || b.utang <= 0L) continue
             b.tempoBot -= langkah
@@ -475,13 +499,43 @@ object DataSaham {
                     b.angsuranBot = 0L
                     b.sisaTenorBot = 0
                     b.dinginPinjam = 300
+                    b.sudahRestruk = false
                     catatPinjaman(b.nama, "LUNAS", bayar)
                 }
             } else {
                 b.gagalBot++
                 b.utang += bayar * 5 / 100
-                catatPinjaman(b.nama, "GAGAL", bayar)
-                if (b.gagalBot >= 10) likuidasiBot(b)
+                if (b.gagalBot >= 5 && !b.sudahRestruk &&
+                    b.sisaTenorBot > 0
+                ) {
+                    // RESTRUKTURISASI (aturan bertahan
+                    // hidup, SEKALI per pinjaman): di
+                    // ambang bahaya, sisa tenor diper-
+                    // panjang separuhnya dan angsuran
+                    // dihitung ulang dari sisa utang —
+                    // cicilan mengecil, penghitung gagal
+                    // mulai lagi dari nol. Sesudah dipakai
+                    // sekali, tangga likuidasi berjalan
+                    // normal sampai 10x gagal.
+                    b.sudahRestruk = true
+                    b.gagalBot = 0
+                    b.sisaTenorBot += b.sisaTenorBot / 2
+                    b.angsuranBot =
+                        (b.utang + b.sisaTenorBot - 1) /
+                            b.sisaTenorBot
+                    catatPinjaman(
+                        b.nama, "RESTRUK", b.angsuranBot
+                    )
+                    tambahKabar(
+                        "🔧 Pinjaman ${b.nama} " +
+                            "direstrukturisasi: tenor " +
+                            "diperpanjang, angsuran turun " +
+                            "menjadi ${rp(b.angsuranBot)}."
+                    )
+                } else {
+                    catatPinjaman(b.nama, "GAGAL", bayar)
+                    if (b.gagalBot >= 10) likuidasiBot(b)
+                }
             }
         }
     }
@@ -1270,6 +1324,13 @@ object DataSaham {
 
     /** Mencatat satu transaksi ke pita aktivitas pasar. */
     fun catatAktivitas(nama: String, jenis: String, kode: String, lot: Int, harga: Int) {
+        // Selama pengejaran offline catatan ini DILEWATI:
+        // merangkai ulang string umpan pada SETIAP
+        // transaksi adalah salah satu pekerjaan terberat
+        // saat memuat sesudah pergi lama, dan isinya pun
+        // sudah basi begitu pengguna kembali — umpan
+        // cukup mulai lagi dari perdagangan langsung.
+        if (sedangKejar) return
         val jam = SimpleDateFormat("HH:mm:ss", Locale("in", "ID")).format(Date())
         val entri = "$nama|$jenis|$kode|$lot|$harga|$jam"
         if (kode == waranKode && waranKode.isNotEmpty()) {
@@ -1729,14 +1790,19 @@ object DataSaham {
     private const val AKTIF_PER_LANGKAH = 60
     private const val ISTIRAHAT_JUAL = 15
 
-    /** Batas peminjam bot BERSAMAAN dari kas StockNext
-     *  (perintah pengguna): paling banyak 100 bot boleh
-     *  berutang pada satu waktu. Bot lain yang ingin
+    /** Batas peminjam bot BERSAMAAN dari kas StockNext:
+     *  paling banyak 60 bot boleh berutang pada satu
+     *  waktu (perintah awal pengguna 100, lalu diturunkan
+     *  ke 60 pada 2026-11-30 bersama paket aturan
+     *  bertahan hidup — pengukuran A/B menunjukkan buku
+     *  pinjaman yang jenuh di batas 100 adalah populasi
+     *  paling rawan mati, jadi populasi berisikonya
+     *  diperkecil dari sumbernya). Bot lain yang ingin
      *  meminjam — termasuk bot bangkit — menunggu sampai
      *  ada peminjam yang melunasi (atau terlikuidasi)
      *  sehingga slotnya bebas. Pinjaman pemain dari bank
      *  tidak termasuk batas ini (sumber uangnya beda). */
-    private const val BATAS_PEMINJAM = 100
+    private const val BATAS_PEMINJAM = 60
 
     /** Plafon kas subsidi modal (sistem HIBAH): bot aktif
      *  yang kasnya di bawah ini ditambal berkala dari
@@ -2015,8 +2081,26 @@ object DataSaham {
             (s.harga - b.hargaRata[idx]) * 100.0 / b.hargaRata[idx]
         else 0.0
 
+        // --- Aturan bertahan hidup ---
+        // DALAM TENGGANG bangkrut: bot dilarang membeli
+        // sama sekali (blok beli di bawah dilewati) —
+        // hanya menjual untuk menambal kas. Ia juga
+        // dilarang mengambil PINJAMAN BARU (gerbang
+        // !dalamTenggang di kait pinjaman di bawah):
+        // meminjamkan ke bot yang kekayaannya sudah di
+        // bawah ambang bangkrut terbukti (pengukuran
+        // A/B 2026-11-30) justru memindahkan kematiannya
+        // dari gugur biasa menjadi likuidasi dan
+        // menggembungkan buku pinjaman sampai batasnya. MODE
+        // BERTAHAN: kekayaan di bawah 2x ambang bangkrut
+        // membuat bot defensif — ambang skor beli naik,
+        // GELISAH dimatikan, ukuran order menyusut.
+        val ambangSaya = maxOf(7_500_000L, b.saldoAwal / 20)
+        val dalamTenggang = b.tenggangBangkrut > 0
+
         // --- Mental mengejar kekayaan ---
         val kayaSaya = kekayaanBot(b)
+        val modeBertahan = kayaSaya < ambangSaya * 2
         val rasio = rasioKekayaan(b, kayaPemimpin)
         val faktorBerani = when {
             rasio < 0.5 -> 1.5
@@ -2123,7 +2207,7 @@ object DataSaham {
         // apa pun menambah +1,0 skor beli (tutup +4,0) —
         // bot yang lama menganggur akhirnya gelisah dan
         // memaksa masuk, sekaya apa pun dia.
-        if (b.sejakBeli > 0) {
+        if (b.sejakBeli > 0 && !modeBertahan) {
             skorBeli += minOf(b.sejakBeli / 60.0, 4.0)
         }
 
@@ -2165,12 +2249,15 @@ object DataSaham {
             !dilarangBeli && b.utang <= 0L &&
             b.dinginPinjam <= 0 &&
             b.saldo < hargaLot * 25 &&
+            !dalamTenggang &&
             peminjamAktif() < BATAS_PEMINJAM
         ) {
             pinjamKeStockNext(b, hargaLot)
         }
 
-        if (skorBeli > 0.45 && skorBeli >= skorJual &&
+        val ambangBeli = if (modeBertahan) 1.2 else 0.45
+        if (!dalamTenggang && skorBeli > ambangBeli &&
+            skorBeli >= skorJual &&
             saldoBelanja(b) >= hargaLot && !dilarangBeli
         ) {
             val bagian = when (b.gaya) {
@@ -2179,7 +2266,8 @@ object DataSaham {
                 GAYA_KONSERVATIF -> 0.30
                 else -> 0.38
             }
-            var lotBeli = (saldoBelanja(b) * bagian * faktorBerani / hargaLot).toInt()
+            val faktorBertahan = if (modeBertahan) 0.4 else 1.0
+            var lotBeli = (saldoBelanja(b) * bagian * faktorBerani * faktorBertahan / hargaLot).toInt()
             if (langkah > 1) lotBeli *= minOf(langkah, 8)
             lotBeli = minOf(
                 lotBeli,
@@ -2460,6 +2548,8 @@ object DataSaham {
         slot.tempoSetel = 0
         slot.setelKe = 0
         slot.dinginInvestasi = 0
+        slot.tenggangBangkrut = 0
+        slot.sudahRestruk = false
         slot.gagalBot = 0
         slot.tempoBot = 0
         slot.utangPokok = pokok
@@ -2483,7 +2573,7 @@ object DataSaham {
         return true
     }
 
-    private fun periksaBangkrut(): Boolean {
+    private fun periksaBangkrut(langkah: Int): Boolean {
         var ada = false
         for (b in bots) {
             if (!aktifBot(b)) continue
@@ -2494,16 +2584,35 @@ object DataSaham {
             // Bot yang sedang meminjam TIDAK digugur oleh
             // aturan umum ini selama pinjamannya berjalan:
             // nasibnya diatur aturan pinjamannya sendiri
-            // (gagal bayar 2x = likuidasi oleh StockNext).
+            // (gagal bayar 10x = likuidasi oleh StockNext).
             // Tanpa ini, peminjam kecil langsung mati di
             // sini begitu bunga flat dibebankan — padahal
             // uangnya baru saja diputar. Sesudah utangnya
             // lunas atau terlikuidasi, aturan umum berlaku
             // lagi seperti biasa.
-            if (b.utang > 0L) continue
+            if (b.utang > 0L) {
+                b.tenggangBangkrut = 0
+                continue
+            }
             val ambang = maxOf(7_500_000L, b.saldoAwal / 20)
             val kekayaanAkhir = kekayaanBot(b)
-            if (kekayaanAkhir >= ambang) continue
+            if (kekayaanAkhir >= ambang) {
+                // Pulih: penghitung tenggang dibersihkan.
+                b.tenggangBangkrut = 0
+                continue
+            }
+            // MASA TENGGANG BANGKRUT (aturan bertahan
+            // hidup): menyentuh ambang SEKALI tidak lagi
+            // langsung gugur — banyak "kematian" selama
+            // ini hanyalah harga yang nyungsep sesaat dan
+            // sita paksa menguncinya di harga dasar. Bot
+            // harus bertahan di bawah ambang selama 300
+            // langkah berturut-turut; selama tenggang ia
+            // dilarang membeli (lihat niatBot) dan hanya
+            // boleh menjual untuk menambal kasnya. Pulih
+            // ke atas ambang sekali saja, tenggang batal.
+            b.tenggangBangkrut += langkah
+            if (b.tenggangBangkrut < 300) continue
             for ((idx, s) in semua.withIndex()) {
                 if (b.lot[idx] > 0) {
                     s.poolLot += b.lot[idx]
@@ -2725,7 +2834,7 @@ object DataSaham {
         }
         if (langkahWaran(langkah)) adaGerakan = true
         prosesCicilanBot(langkah)
-        if (periksaBangkrut()) adaGerakan = true
+        if (periksaBangkrut(langkah)) adaGerakan = true
         if (prosesBangkit()) adaGerakan = true
         // Subsidi modal berkala (tiap 2.400 langkah) dan
         // mesin investasi antar bot (bagi hasil).
@@ -3098,6 +3207,8 @@ object DataSaham {
             b.tempoSetel = p.getInt("bot${i}_tempoSetel", 0)
             b.setelKe = p.getInt("bot${i}_setelKe", 0)
             b.dinginInvestasi = p.getInt("bot${i}_dinginInvestasi", 0)
+            b.tenggangBangkrut = p.getInt("bot${i}_tenggangBangkrut", 0)
+            b.sudahRestruk = p.getBoolean("bot${i}_sudahRestruk", false)
             for ((idx, s) in semua.withIndex()) {
                 b.lot[idx] = p.getInt("bot${i}_${s.kode}_lot", 0)
                 b.hargaRata[idx] =
@@ -3269,6 +3380,8 @@ object DataSaham {
             e.putInt("bot${i}_tempoSetel", b.tempoSetel)
             e.putInt("bot${i}_setelKe", b.setelKe)
             e.putInt("bot${i}_dinginInvestasi", b.dinginInvestasi)
+            e.putInt("bot${i}_tenggangBangkrut", b.tenggangBangkrut)
+            e.putBoolean("bot${i}_sudahRestruk", b.sudahRestruk)
             for ((idx, s) in semua.withIndex()) {
                 e.putInt("bot${i}_${s.kode}_lot", b.lot[idx])
                 e.putFloat(
@@ -3413,6 +3526,13 @@ object DataSaham {
 
     /** Mensimulasikan pasar selama pengguna pergi, berdasarkan
      *  cap terakhirAktif. Mengisi laporanPulang dan menyimpan. */
+    /** Sedang di dalam pengejaran waktu offline:
+     *  pencatatan umpan aktivitas dilewati (lihat
+     *  catatAktivitas) supaya memuat sesudah pergi lama
+     *  tidak tenggelam dalam pekerjaan merangkai string
+     *  untuk ribuan transaksi yang sudah basi. */
+    private var sedangKejar = false
+
     private fun kejarWaktu(c: Context) {
         val sekarang = System.currentTimeMillis()
         var selisihDetik = (sekarang - terakhirAktif) / 1000
@@ -3420,6 +3540,7 @@ object DataSaham {
         if (selisihDetik > MAKS_KEJAR_DETIK) selisihDetik = MAKS_KEJAR_DETIK
 
         val hargaAwal = semua.associate { it.kode to it.harga }
+        sedangKejar = true
 
         // 1 langkah mesin = 1,5 detik waktu aplikasi.
         val totalLangkah = (selisihDetik * 2 / 3).toInt()
@@ -3449,6 +3570,8 @@ object DataSaham {
             langkahBot(langkah)
             i++
         }
+
+        sedangKejar = false
 
         // Susun laporan "selama kamu pergi" untuk pengguna.
         // SENGAJA RAMPING (perintah pengguna): satu baris
@@ -3558,6 +3681,8 @@ object DataSaham {
             b.tempoSetel = 0
             b.setelKe = 0
             b.dinginInvestasi = 0
+            b.tenggangBangkrut = 0
+            b.sudahRestruk = false
         }
         // Modal semua bot yang ditambahkan belakangan
         // (indeks >= 100: Maker dan bot lanjutan) diambil
