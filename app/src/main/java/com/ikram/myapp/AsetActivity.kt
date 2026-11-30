@@ -362,18 +362,18 @@ class AsetActivity : AppCompatActivity() {
         } else {
             "Dimiliki: 0 lot"
         }
-        // Sisa stok + kas kolam publik (kasnya pot bersama
-        // semua saham): pengguna bisa melihat kolam kosong
-        // atau penuh tanpa menebak.
+        // Sisa stok + kas kolam saham ini sendiri:
+        // pengguna bisa melihat kolam kosong atau
+        // penuh tanpa menebak.
         tvKolam.text = "Sisa stok kolam: ${formatAngka.format(s.poolLot)} lot • " +
-            "Kas kolam: ${teksRp(DataSaham.kasKolam)}" +
+            "Kas kolam: ${teksRp(s.poolUang)}" +
             when {
                 s.poolLot <= 0 -> " • STOK HABIS"
-                DataSaham.kasKolam <= 0L -> " • KAS HABIS"
+                s.poolUang <= 0L -> " • KAS HABIS"
                 else -> ""
             }
         tvKolam.setTextColor(
-            if (s.poolLot <= 0 || DataSaham.kasKolam <= 0L) merah else abu
+            if (s.poolLot <= 0 || s.poolUang <= 0L) merah else abu
         )
     }
 

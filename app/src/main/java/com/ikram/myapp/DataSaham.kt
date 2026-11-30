@@ -50,21 +50,20 @@ class SahamState(
      *  pemain dan penampung sisa order bot yang tidak menemukan
      *  pasangan antar peserta — keduanya TERBATAS, jadi uang
      *  dan saham benar-benar berputar, tidak dicetak dari
-     *  kekosongan. Nilai awal di DataSaham.POOL_AWAL_*. */
+     *  kekosongan. Float awal: DataSaham.poolAwalLot;
+     *  kas kolamnya mulai dari NOL (lihat poolUang). */
     var poolLot: Int = 0
 
-    /** Kas kolam saham ini SEBENARNYA adalah kas kolam
-     *  BERSAMA seluruh pasar (DataSaham.kasKolam): satu pot
-     *  likuiditas publik untuk semua saham. Properti ini
-     *  mendelegasikan ke sana supaya seluruh kode transaksi
-     *  tetap membaca "kas kolam" lewat sahamnya, sementara
-     *  tidak ada lagi saham yang kasnya kosong sendirian
-     *  ketika saham lain kebanjiran — sebab lama BUMI macet:
-     *  kasnya terkuras habis oleh penjualan ke kolam sementara
-     *  kas BBCA menumpuk tak terpakai. */
-    var poolUang: Long
-        get() = DataSaham.kasKolam
-        set(value) { DataSaham.kasKolam = value }
+    /** Kas kolam MILIK SAHAM INI SENDIRI (perintah
+     *  pengguna 2026-11-30, menggantikan era kas
+     *  bersama): mulai dari NOL, terisi hanya dari
+     *  pembelian ke kolam saham ini, dan hanya kas
+     *  inilah yang membayar penjualan ke kolam saham
+     *  ini — persis seperti kolam waran saat pertama
+     *  kali buka. Awal permainan karenanya selalu
+     *  fase beli-beli dulu: belum ada kas, belum ada
+     *  penjualan ke kolam yang bisa dibayar. */
+    var poolUang: Long = 0L
 
     /** Sisa tekanan harga (fraksi, pecahan) yang belum cukup
      *  besar untuk menggerakkan harga: ketidakseimbangan order
@@ -643,11 +642,11 @@ object DataSaham {
             val lot = b.lot[idx]
             if (lot <= 0) continue
             val nilaiKotor = lot * 100L * s.harga
-            val dibayar = minOf(nilaiKotor, kasKolam)
+            val dibayar = minOf(nilaiKotor, s.poolUang)
             val fee = (dibayar * FEE_BOT).toLong()
             val admin = potongAdminJual(dibayar, kekayaanBot(b))
             hasil += dibayar - fee - admin
-            kasKolam -= dibayar - fee
+            s.poolUang -= dibayar - fee
             s.poolLot += lot
             b.lot[idx] = 0
             b.hargaRata[idx] = 0.0
@@ -1159,7 +1158,7 @@ object DataSaham {
             b.rataWaran = 0.0
         }
         if (waranPoolUang > 0L) {
-            kasKolam += waranPoolUang
+            sebarKeKolam(waranPoolUang)
             waranPoolUang = 0L
         }
         val catatanRasio = if (rasio < 1.0)
@@ -1401,16 +1400,40 @@ object DataSaham {
         else -> 15_000
     }
 
-    /** Kas kolam BERSAMA seluruh pasar: satu-satunya pot kas
-     *  publik, dipakai semua saham (lihat SahamState.poolUang).
-     *  Diisi dari gabungan kas awal tiap saham dan dari semua
-     *  pembelian ke kolam; terkuras oleh penjualan ke kolam.
-     *  Tersimpan dengan kunci "kasKolam"; simpanan lama yang
-     *  masih per saham digabungkan sekali saat dimuat. */
-    var kasKolam: Long = 0L
+    // Kas kolam kini PER SAHAM (lihat
+    // SahamState.poolUang): tidak ada lagi pot
+    // bersama. Dua helper berikut menampung arus
+    // lama yang dulu masuk/keluar pot bersama.
+    /** Menabur sejumlah kas ke semua kolam saham
+     *  secara merata (sisa pembagian ke saham
+     *  pertama). Dipakai arus yang dulu masuk pot
+     *  bersama: sisa kas bot bangkrut, sapuan
+     *  kelebihan kas Maker, dan debu sisa kas waran
+     *  sesudah kedaluwarsa. Perpindahan, bukan uang
+     *  baru. */
+    fun sebarKeKolam(jumlah: Long) {
+        if (jumlah <= 0L || semua.isEmpty()) return
+        val bagi = jumlah / semua.size
+        for (s in semua) s.poolUang += bagi
+        semua[0].poolUang += jumlah - bagi * semua.size
+    }
 
-    /** Kas awal kolam publik per saham. */
-    const val POOL_AWAL_UANG: Long = 12_000_000_000L
+    /** Mengambil kas dari kolam-kolam saham, mulai
+     *  dari yang paling gemuk, sampai sejumlah yang
+     *  diminta atau kolam habis. Mengembalikan jumlah
+     *  yang benar-benar terambil. Dipakai tambalan
+     *  modal Maker dan migrasi pendanaan bot. */
+    fun ambilDariKolam(jumlah: Long): Long {
+        var sisa = jumlah
+        if (sisa <= 0L) return 0L
+        for (s in semua.sortedByDescending { it.poolUang }) {
+            if (sisa <= 0L) break
+            val ambil = minOf(s.poolUang, sisa)
+            s.poolUang -= ambil
+            sisa -= ambil
+        }
+        return jumlah - sisa
+    }
 
     /** Mencatat satu transaksi ke pita aktivitas pasar. */
     fun catatAktivitas(nama: String, jenis: String, kode: String, lot: Int, harga: Int) {
@@ -2738,7 +2761,7 @@ object DataSaham {
             if (sisa > 0) {
                 val bayarUtang = minOf(sisa, b.utang)
                 if (bayarUtang > 0) saldoStockNext += bayarUtang
-                kasKolam += sisa - bayarUtang
+                sebarKeKolam(sisa - bayarUtang)
             }
             b.utang = 0L
             b.utangPokok = 0L
@@ -2865,26 +2888,26 @@ object DataSaham {
             if (k > kayaPemimpin) kayaPemimpin = k
         }
         // Perawatan Maker: keuntungan tunai di atas modal
-        // DISAPU ke kas kolam (mereka tidak boleh kaya);
-        // modal yang terkuras ditambal dari kas kolam
-        // seperlunya agar kutipan dua arah tidak berhenti.
-        // Semuanya perpindahan — total uang tidak berubah.
+        // DISAPU ke kolam-kolam saham (mereka tidak
+        // boleh kaya); modal yang terkuras ditambal
+        // dari kolam saham yang paling gemuk
+        // seperlunya agar kutipan dua arah tidak
+        // berhenti. Semuanya perpindahan — total uang
+        // tidak berubah.
         for (b in bots) {
             if (b.gaya != GAYA_MAKER) continue
             if (b.saldo > b.saldoAwal) {
-                kasKolam += b.saldo - b.saldoAwal
+                sebarKeKolam(b.saldo - b.saldoAwal)
                 b.saldo = b.saldoAwal
             }
             val nilaiSaham = semua.indices.sumOf {
                 b.lot[it] * 100L * semua[it].harga
             }
-            if (b.saldo + nilaiSaham < b.saldoAwal / 4 &&
-                kasKolam > 0
-            ) {
-                val tambal = minOf(b.saldoAwal / 2 - b.saldo, kasKolam)
-                if (tambal > 0) {
-                    b.saldo += tambal
-                    kasKolam -= tambal
+            if (b.saldo + nilaiSaham < b.saldoAwal / 4) {
+                val mau = b.saldoAwal / 2 - b.saldo
+                if (mau > 0) {
+                    val tambal = ambilDariKolam(mau)
+                    if (tambal > 0) b.saldo += tambal
                 }
             }
         }
@@ -3240,12 +3263,21 @@ object DataSaham {
                 }
             }
         }
-        // Kas kolam bersama; simpanan versi lama yang masih
-        // per saham digabungkan sekali menjadi pot bersama.
-        kasKolam = if (p.contains("kasKolam")) {
-            p.getLong("kasKolam", 0L)
-        } else {
-            semua.sumOf { p.getLong(it.kode + "_poolUang", POOL_AWAL_UANG) }
+        // Migrasi era kas bersama (perintah pengguna
+        // 2026-11-30: kas kembali per saham dan mulai
+        // dari 0 untuk permainan baru): pot bersama
+        // simpanan lama DIBAGI RATA ke kolam semua
+        // saham, sekali ini saja, supaya tidak ada
+        // rupiah pemain yang menguap. Sesudah simpan
+        // pertama versi ini, kunci penanda
+        // "kasPerSahamV1" mencegah pembagian ulang.
+        if (p.contains("kasKolam") &&
+            !p.contains("kasPerSahamV1") && semua.isNotEmpty()
+        ) {
+            val total = p.getLong("kasKolam", 0L)
+            val bagi = total / semua.size
+            for (s in semua) s.poolUang = bagi
+            semua[0].poolUang += total - bagi * semua.size
         }
 
         val hariIni = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -3274,6 +3306,7 @@ object DataSaham {
             s.sisaFase = p.getInt(k + "sisaFase", 30)
             s.berita = p.getString(k + "berita", "") ?: ""
             s.poolLot = p.getInt(k + "poolLot", poolAwalLot(s))
+            s.poolUang = p.getLong(k + "poolUang", 0L)
             s.historiHarga.clear()
             val jejak = p.getString(k + "histori", "") ?: ""
             if (jejak.isNotEmpty()) {
@@ -3358,9 +3391,7 @@ object DataSaham {
         if (!p.contains("bot100_saldo")) {
             for (b in bots) {
                 if (b.gaya != GAYA_MAKER) continue
-                val ambil = minOf(b.saldoAwal, kasKolam)
-                b.saldo = ambil
-                kasKolam -= ambil
+                b.saldo = ambilDariKolam(b.saldoAwal)
             }
         }
         // Migrasi save lama (sebelum bot lanjutan): kunci
@@ -3371,9 +3402,7 @@ object DataSaham {
         if (!p.contains("bot110_saldo")) {
             for ((i, b) in bots.withIndex()) {
                 if (i < 110) continue
-                val ambil = minOf(b.saldoAwal, kasKolam)
-                b.saldo = ambil
-                kasKolam -= ambil
+                b.saldo = ambilDariKolam(b.saldoAwal)
             }
         }
         if (perluKejar) kejarWaktu(c)
@@ -3455,13 +3484,15 @@ object DataSaham {
             e.putInt(k + "sisaFase", s.sisaFase)
             e.putString(k + "berita", s.berita)
             e.putInt(k + "poolLot", s.poolLot)
+            e.putLong(k + "poolUang", s.poolUang)
             e.putString(k + "histori", s.historiHarga.joinToString(","))
             e.putFloat(k + "sisaTekanan", s.sisaTekanan.toFloat())
             e.putInt(k + "sisaBerita", s.sisaBerita)
             e.putInt(k + "sentimenBerita", s.sentimenBerita)
             e.putInt(k + "kuatBerita", s.kuatBerita)
         }
-        e.putLong("kasKolam", kasKolam)
+        e.putBoolean("kasPerSahamV1", true)
+        e.remove("kasKolam")
         for ((i, b) in bots.withIndex()) {
             e.putString("bot${i}_nama", b.nama)
             e.putInt("bot${i}_gaya", b.gaya)
@@ -3584,7 +3615,7 @@ object DataSaham {
         if (totalLot <= 0) return
         val seharusnya = totalLot * nilaiPerLot * 2 / 1000
         if (seharusnya <= 0L) return
-        val perLot = minOf(seharusnya, kasKolam) / totalLot
+        val perLot = minOf(seharusnya, s.poolUang) / totalLot
         if (perLot <= 0L) return
         var terbayar = 0L
         if (s.lot > 0) {
@@ -3604,7 +3635,7 @@ object DataSaham {
             saldoStockNext += d
             terbayar += d
         }
-        kasKolam -= terbayar
+        s.poolUang -= terbayar
     }
 
     /** Epoch milidetik tengah malam berikutnya sesudah `dari`. */
@@ -3760,11 +3791,11 @@ object DataSaham {
         detikKeAngsuran = 0.0
         bungaPinjaman = 0.0
         skorKredit = 700
-        kasKolam = POOL_AWAL_UANG * semua.size
         for (s in semua) {
             s.lot = 0
             s.hargaRata = 0.0
             s.poolLot = poolAwalLot(s)
+            s.poolUang = 0L
             s.historiHarga.clear()
         }
         for ((i, b) in bots.withIndex()) {
@@ -3796,14 +3827,6 @@ object DataSaham {
             b.dinginInvestasi = 0
             b.tenggangBangkrut = 0
             b.sudahRestruk = false
-        }
-        // Modal semua bot yang ditambahkan belakangan
-        // (indeks >= 100: Maker dan bot lanjutan) diambil
-        // dari kas kolam — transfer, total uang sistem
-        // tidak berubah; tanpa ini modal mereka adalah
-        // uang gaib.
-        for ((i, b) in bots.withIndex()) {
-            if (i >= 100) kasKolam -= b.saldoAwal
         }
         laporanPulang = ""
         aktivitasPasar = ""

@@ -298,12 +298,12 @@ class MainActivity : AppCompatActivity() {
         grafik.data = s.historiHarga.toList()
         grafik.naik = s.harga >= s.prevClose
         tvKolam.text = "Kolam publik: sisa stok " +
-            "${teksAngka(s.poolLot)} lot • kas bersama " +
-            teksRp(DataSaham.kasKolam) +
+            "${teksAngka(s.poolLot)} lot • kas " +
+            teksRp(s.poolUang) +
             when {
                 s.poolLot <= 0 ->
                     " • STOK KOLAM HABIS — beli hanya tercocokkan dari peserta lain"
-                DataSaham.kasKolam <= 0L ->
+                s.poolUang <= 0L ->
                     " • KAS KOLAM HABIS — jual hanya tercocokkan ke peserta lain"
                 else -> ""
             }
