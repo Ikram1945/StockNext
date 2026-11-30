@@ -109,15 +109,15 @@ class PeringkatActivity : AppCompatActivity() {
                 "${daftar.size} peserta • Kekayaan bersih " +
                 teksRp(saya.kekayaan)
         }
-        // Papan menampilkan 200 teratas saja (perintah
-        // pengguna). Pemain yang berada di luar 200 tetap
+        // Papan menampilkan 50 teratas saja (perintah
+        // pengguna). Pemain yang berada di luar 50 tetap
         // ditampilkan sebagai baris penutup sesudah
         // pemisah, dengan nomor peringkat aslinya —
         // tidak ada yang hilang dari papannya sendiri.
-        val tampil = daftar.take(200)
+        val tampil = daftar.take(50)
             .mapIndexed { i, p -> (i + 1) to p }
             .toMutableList()
-        if (posisiku >= 200) {
+        if (posisiku >= 50) {
             tampil.add((posisiku + 1) to daftar[posisiku])
         }
         tvPapan.text = susunPapan(tampil)
@@ -136,7 +136,7 @@ class PeringkatActivity : AppCompatActivity() {
             val (peringkat, p) = pasangan
             if (urutan > 0) {
                 // Peringkat yang melompat berarti baris
-                // pemain di luar 200 teratas: beri pemisah.
+                // pemain di luar 50 teratas: beri pemisah.
                 sb.append(
                     if (peringkat != urutan + 1) "\n\n⋯\n\n"
                     else "\n\n"
