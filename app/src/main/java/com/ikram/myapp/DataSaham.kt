@@ -3539,18 +3539,21 @@ object DataSaham {
     // Saat muat() menemukan pengguna sudah pergi cukup lama, masa
     // ketiadaan itu DISIMULASIKAN ULANG memakai mesin pasar yang
     // sama persis seperti saat aplikasi terbuka:
-    // - Pergi sampai +/-12 jam: disimulasikan langkah demi langkah
-    //   (1 langkah = 1,5 detik) dengan gerakkanHarga() yang asli.
-    // - Pergi lebih lama: langkah diperbesar (langkahOffline) —
-    //   kebisingan diskala akar langkah mengikuti sifat jalan acak,
-    //   peluang fase/berita digabung per langkah — supaya hasilnya
-    //   setara tanpa membuat HP menghitung jutaan langkah.
+    // - Ketiadaan disimulasikan MAKSIMUM 12 JAM TERAKHIR
+    //   (MAKS_KEJAR_DETIK). Pergi lebih lama dari itu, sisanya
+    //   dilewati — pasar dianggap tidur — karena ketiadaan 70 jam
+    //   membuat aplikasi FC saat memuat (perintah pengguna
+    //   2026-12-03). Di dalam jendela itu langkah diperbesar
+    //   (langkahOffline) — kebisingan diskala akar langkah
+    //   mengikuti sifat jalan acak, peluang fase/berita digabung
+    //   per langkah — supaya hasilnya setara tanpa membuat HP
+    //   menghitung jutaan langkah.
     // - Setiap pergantian TANGGAL kalender di tengah simulasi,
     //   hari digulung: prevClose jadi harga terakhir hari itu,
     //   jadi batas ARA +999% / ARB -80% berlaku per hari
     //   sungguhan, dan kenaikan/penurunan bisa menumpuk hari ke hari.
-    // - Ketiadaan dibatasi 30 hari; jam HP yang dimundurkan
-    //   diabaikan (selisih negatif = tidak ada simulasi).
+    // - Jam HP yang dimundurkan diabaikan (selisih negatif =
+    //   tidak ada simulasi).
     // Jam pinjaman bank SENGAJA tidak ikut mekanisme ini: angsuran
     // jatuh tempo tiap 60 detik waktu aplikasi berjalan; kalau ikut
     // waktu kalender, pergi 2 jam berarti 120 angsuran jatuh tempo
@@ -3559,19 +3562,23 @@ object DataSaham {
     /** Ambang ketiadaan (detik) sebelum pasar disimulasikan ulang. */
     private const val AMBANG_KEJAR_DETIK = 120L
 
-    /** Batas lama ketiadaan yang disimulasikan: 30 hari. */
-    private const val MAKS_KEJAR_DETIK = 30L * 24 * 3600
+    /** Batas lama ketiadaan yang disimulasikan: 12 jam
+     *  terakhir (perintah pengguna 2026-12-03, sesudah FC
+     *  pada ketiadaan >70 jam). Pergi lebih lama dari ini
+     *  tidak menambah simulasi sama sekali. */
+    private const val MAKS_KEJAR_DETIK = 12L * 3600
 
     /** Langkah persis maksimum per saham sebelum langkah diperbesar. */
-    // Batas langkah simulasi persis saat mengejar waktu
-    // kalender: 4.000 langkah (±1 jam 40 menit waktu
-    // pergi). Dulu 30.000 — membuka aplikasi sesudah
-    // berjam-jam offline menjalankan belasan ribu langkah
-    // pasar penuh di layar pembuka dan terasa lag berat.
-    // Pergi lebih lama dari itu dilipat ke langkah besar
-    // (langkahOffline), jadi jumlah putaran simulasi saat
-    // masuk tidak pernah jauh melewati angka ini.
-    private const val MAKS_LANGKAH_PERSIS = 4_000
+    // Batas putaran simulasi penuh saat mengejar waktu
+    // kalender: 1.500 putaran. Riwayat: 30.000 → 4.000
+    // (membuka aplikasi sesudah berjam-jam offline terasa
+    // lag berat) → 1.500 (2026-12-03, menemani batas 12 jam
+    // di atas: kasus terburuk sekarang ±1.440 putaran pasar
+    // penuh, bukan 4.000, supaya memuat sesudah pergi lama
+    // jauh lebih ringan dan tidak FC di HP kelas bawah).
+    // Pergi singkat tetap dilayani langkah persis
+    // (1 langkah = 1,5 detik) sampai batas ini.
+    private const val MAKS_LANGKAH_PERSIS = 1_500
 
     /** Gulung hari satu saham: harga terakhir jadi patokan hari
      *  baru (prevClose/open/high/low), statistik harian dan mesin
@@ -3681,10 +3688,28 @@ object DataSaham {
         val sekarang = System.currentTimeMillis()
         var selisihDetik = (sekarang - terakhirAktif) / 1000
         if (selisihDetik < AMBANG_KEJAR_DETIK) return
+        // Ketiadaan asli disimpan untuk laporan; yang
+        // disimulasikan dibatasi MAKS_KEJAR_DETIK (12 jam).
+        val selisihAsli = selisihDetik
         if (selisihDetik > MAKS_KEJAR_DETIK) selisihDetik = MAKS_KEJAR_DETIK
 
         val hargaAwal = semua.associate { it.kode to it.harga }
         sedangKejar = true
+
+        // Ketiadaan yang terpotong batas 12 jam: rentang yang
+        // dilewati bisa mengandung pergantian tanggal yang
+        // tidak akan pernah disimulasikan. Gulung hari SATU
+        // kali untuk rentang itu — sama seperti pasar yang
+        // dibuka lagi sesudah tutup panjang — supaya dividen
+        // dan patokan hari tidak hilang diam-diam. (Di dalam
+        // jendela simulasi, pergantian tanggal tetap diurus
+        // perulangan di bawah.)
+        if (selisihAsli > MAKS_KEJAR_DETIK &&
+            tengahMalamBerikutnya(terakhirAktif) <=
+            sekarang - selisihDetik * 1000
+        ) {
+            for (s in semua) gulungHari(s)
+        }
 
         // 1 langkah mesin = 1,5 detik waktu aplikasi.
         val totalLangkah = (selisihDetik * 2 / 3).toInt()
@@ -3695,7 +3720,10 @@ object DataSaham {
         val jumlahLangkah = totalLangkah / langkah
         val milisPerLangkah = langkah * 1500L
 
-        var jamVirtual = terakhirAktif
+        // Simulasi memainkan 12 jam TERAKHIR sebelum sekarang
+        // (bukan 12 jam pertama sesudah pergi), jadi jam
+        // virtual mulai dari sekarang dikurangi jendela itu.
+        var jamVirtual = sekarang - selisihDetik * 1000
         var batasHari = tengahMalamBerikutnya(jamVirtual)
 
         var i = 0
@@ -3723,8 +3751,14 @@ object DataSaham {
         // pulang yang panjang membuat masuk aplikasi terasa
         // berat; rincian berita tetap ada di halaman saham.
         val sb = StringBuilder()
-        sb.append("Pasar tetap berjalan selama kamu pergi (")
-            .append(durasiTeks(selisihDetik)).append("):")
+        if (selisihAsli > MAKS_KEJAR_DETIK) {
+            sb.append("Kamu pergi ").append(durasiTeks(selisihAsli))
+                .append(" — pasar hanya disimulasikan 12 jam ")
+                .append("terakhir (batas maksimum):")
+        } else {
+            sb.append("Pasar tetap berjalan selama kamu pergi (")
+                .append(durasiTeks(selisihDetik)).append("):")
+        }
         for (s in semua) {
             val awal = hargaAwal[s.kode] ?: s.harga
             val persen = if (awal != 0) (s.harga - awal) * 100.0 / awal else 0.0
