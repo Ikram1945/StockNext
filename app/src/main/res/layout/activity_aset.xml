@@ -672,5 +672,15 @@
             android:text="🏦 StockNext — Kas &amp; Peminjam"
             android:textColor="#2A2000" />
 
+        <!-- Perusahaan: produksi, impor, penjualan, ekspor -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnPerusahaan"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#4FA3FF"
+            android:text="🏭 Perusahaan — Produksi &amp; Ekspor"
+            android:textColor="#0A1633" />
+
     </LinearLayout>
 </ScrollView>

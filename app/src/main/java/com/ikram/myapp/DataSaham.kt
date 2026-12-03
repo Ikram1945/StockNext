@@ -2963,6 +2963,9 @@ object DataSaham {
         // mesin investasi antar bot (bagi hasil).
         if (hitungLangkah % 2400 == 0) bagikanSubsidi()
         prosesInvestasi(langkah)
+        // Simulasi perusahaan ikut berjalan bersama pasar
+        // (sistem tertutupnya sendiri — lihat Perusahaan.kt).
+        PerusahaanSim.langkah(langkah)
         return adaGerakan
     }
 
@@ -3405,6 +3408,12 @@ object DataSaham {
                 b.saldo = ambilDariKolam(b.saldoAwal)
             }
         }
+        // Simulasi perusahaan (menu Perusahaan) memuat
+        // SEBELUM pengejaran waktu: ia ikut berjalan di
+        // dalam langkahBot selama kejarWaktu, jadi
+        // keadaannya harus sudah termuat lebih dulu.
+        // Sistem tertutup sendiri; tidak menyentuh uang pasar.
+        PerusahaanSim.muat(p)
         if (perluKejar) kejarWaktu(c)
     }
 
@@ -3530,6 +3539,7 @@ object DataSaham {
                 )
             }
         }
+        PerusahaanSim.simpan(e)
         e.apply()
     }
 
@@ -3570,15 +3580,18 @@ object DataSaham {
 
     /** Langkah persis maksimum per saham sebelum langkah diperbesar. */
     // Batas putaran simulasi penuh saat mengejar waktu
-    // kalender: 1.500 putaran. Riwayat: 30.000 → 4.000
+    // kalender: 300 putaran. Riwayat: 30.000 → 4.000
     // (membuka aplikasi sesudah berjam-jam offline terasa
-    // lag berat) → 1.500 (2026-12-03, menemani batas 12 jam
-    // di atas: kasus terburuk sekarang ±1.440 putaran pasar
-    // penuh, bukan 4.000, supaya memuat sesudah pergi lama
-    // jauh lebih ringan dan tidak FC di HP kelas bawah).
+    // lag berat) → 1.500 (batas 12 jam) → 300 (perintah
+    // pengguna 2026-12-03: putaran offline dikurangi
+    // berkali-kali lipat, TIDAK seperti online — simulasi
+    // offline memang kasar: yang dijaga hanya arah pasar,
+    // gulung hari, dan jam-jam mesin, bukan gerak tiap
+    // detiknya). Kasus terburuk sekarang 300 putaran pasar
+    // penuh untuk jendela 12 jam (langkah dilipat 96×).
     // Pergi singkat tetap dilayani langkah persis
     // (1 langkah = 1,5 detik) sampai batas ini.
-    private const val MAKS_LANGKAH_PERSIS = 1_500
+    private const val MAKS_LANGKAH_PERSIS = 300
 
     /** Gulung hari satu saham: harga terakhir jadi patokan hari
      *  baru (prevClose/open/high/low), statistik harian dan mesin
@@ -3814,6 +3827,7 @@ object DataSaham {
      *  susunan bot asli dan kolam publik); keadaan pasar tidak
      *  diubah. */
     fun reset(c: Context) {
+        PerusahaanSim.reset()
         saldo = 100_000_000L
         realizedPl = 0L
         totalTopUp = 0L

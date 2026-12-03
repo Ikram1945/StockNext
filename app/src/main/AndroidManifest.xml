@@ -38,6 +38,9 @@
     <activity
     android:name=".WaranActivity"
     android:exported="false" />
+    <activity
+    android:name=".PerusahaanActivity"
+    android:exported="false" />
     
 
     

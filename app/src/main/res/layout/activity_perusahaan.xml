@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Halaman PERUSAHAAN: empat perusahaan di balik empat
+    saham pasar — produksi, impor, penjualan, ekspor,
+    kas, dan laba (simulasi tertutup, lihat Perusahaan.kt).
+    Warna hex langsung, tanpa drawable khusus.
+-->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0A1633"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <!-- Kepala halaman -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnKembaliPerusahaan"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="#12234A"
+            android:gravity="center"
+            android:text="←"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:text="🏭 Perusahaan"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="Perusahaan di balik tiap saham: mereka memproduksi, mengimpor, menjual di dalam negeri, dan mengekspor. Satu siklus usaha berjalan tiap 100 langkah pasar. Kas perusahaan adalah sistem tertutup sendiri — bukan uang pasar."
+        android:textColor="#8A94A6"
+        android:textSize="12sp" />
+
+    <!-- Ringkasan -->
+    <TextView
+        android:id="@+id/tvRingkasanPerusahaan"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="#0D1D3D"
+        android:padding="12dp"
+        android:text="Total kas perusahaan: -"
+        android:textColor="#4FA3FF"
+        android:textSize="14sp" />
+
+    <!-- Daftar perusahaan + catatan -->
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:background="#0D1D3D"
+        android:padding="10dp">
+
+        <TextView
+            android:id="@+id/tvPerusahaan"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingMultiplier="1.4"
+            android:text="Perusahaan sedang disiapkan."
+            android:textColor="#C7CEDA"
+            android:textSize="12sp" />
+    </ScrollView>
+
+</LinearLayout>
